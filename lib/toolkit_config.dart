@@ -111,20 +111,29 @@ class MCPServer {
   }
 }
 
+typedef SecretProxyCapabilityFactory = Future<String> Function({required String secretId, required String url});
+
 class MeshagentProxyConfig {
   final String apiUrl;
-  final String apiKey;
+  // Only trusted server-side callers should supply an API key. User interfaces
+  // delegate with createCapability, whose result is minted when a turn starts.
+  final String? apiKey;
+  final SecretProxyCapabilityFactory? createCapability;
   final String? user;
 
-  const MeshagentProxyConfig({required this.apiUrl, required this.apiKey, this.user});
+  const MeshagentProxyConfig({required this.apiUrl, this.apiKey, this.createCapability, this.user});
 }
 
 class Connector {
-  Connector({required this.name, required this.server, this.oauth});
+  Connector({required this.name, required this.server, this.oauth, this.prepareServer});
 
   final String name;
   final OAuthClientConfig? oauth;
   final MCPServer server;
+  final Future<MCPServer> Function()? prepareServer;
+
+  // The resolver is deliberately absent from server.toJson and selection keys.
+  Future<MCPServer> prepareForTurn() async => prepareServer == null ? server : await prepareServer!();
 
   static String? _oauthClientSecretIdFromHeaders(MCPServer server) {
     for (final header in server.headers ?? const <MCPHeader>[]) {
@@ -263,8 +272,8 @@ String? _proxyMcpServerUrl({required String? serverUrl, required String? useProx
     return serverUrl;
   }
   final apiUrl = proxyConfig.apiUrl.trim().replaceFirst(RegExp(r'/+$'), '');
-  if (apiUrl.isEmpty || proxyConfig.apiKey.trim().isEmpty) {
-    throw ArgumentError('meshagent_proxy_config requires apiUrl and apiKey');
+  if (apiUrl.isEmpty || (proxyConfig.createCapability == null && (proxyConfig.apiKey?.trim().isEmpty ?? true))) {
+    throw ArgumentError('meshagent_proxy_config requires apiUrl and a capability factory or API key');
   }
   final uri = Uri.parse('$apiUrl/proxy-request');
   return uri
@@ -297,33 +306,56 @@ List<Connector> mcpConnectorsFromRoomServices({
         if (mcp == null) {
           continue;
         }
-        if (mcp.useProxySecret != null && meshagentProxyConfig == null) {
+        final secretId = mcp.useProxySecret?.trim();
+        final useProxy = secretId != null && secretId.isNotEmpty;
+        if (useProxy && meshagentProxyConfig == null) {
           continue;
         }
-        if (mcp.useProxySecret == null && (mcp.oauth != null || mcp.openaiConnectorId != null)) {
+        if (!useProxy && (mcp.oauth != null || mcp.openaiConnectorId != null)) {
           continue;
         }
-
+        final targetUrl = _roomServiceMcpServerUrl(service: service, port: port, endpoint: endpoint);
+        final createCapability = useProxy ? meshagentProxyConfig?.createCapability : null;
+        if (useProxy && createCapability == null && meshagentProxyConfig!.apiKey == null) {
+          throw StateError('Proxy connector requires a capability factory or a trusted API key');
+        }
+        final headers = _headersFromEndpointSpec(mcp.headers);
+        final server = MCPServer(
+          serverLabel: mcp.label,
+          serverUrl: _proxyMcpServerUrl(
+            serverUrl: targetUrl,
+            useProxySecret: useProxy ? secretId : null,
+            proxyConfig: meshagentProxyConfig,
+          ),
+          headers: useProxy
+              ? [
+                  ...?headers?.where((header) => header.name.toLowerCase() != 'authorization'),
+                  if (createCapability == null) MCPHeader(name: 'Authorization', value: 'Bearer ${meshagentProxyConfig!.apiKey}'),
+                ]
+              : headers,
+          requireApproval: mcp.requireApproval,
+          openaiConnectorId: mcp.openaiConnectorId,
+        );
         connectors.add(
           Connector(
             name: mcp.label,
-            server: MCPServer(
-              serverLabel: mcp.label,
-              serverUrl: _proxyMcpServerUrl(
-                serverUrl: _roomServiceMcpServerUrl(service: service, port: port, endpoint: endpoint),
-                useProxySecret: mcp.useProxySecret,
-                proxyConfig: meshagentProxyConfig,
-              ),
-              headers: mcp.useProxySecret != null && meshagentProxyConfig != null
-                  ? [
-                      ...?_headersFromEndpointSpec(mcp.headers),
-                      MCPHeader(name: 'Authorization', value: 'Bearer ${meshagentProxyConfig.apiKey}'),
-                    ]
-                  : _headersFromEndpointSpec(mcp.headers),
-              requireApproval: mcp.requireApproval,
-              openaiConnectorId: mcp.openaiConnectorId,
-            ),
-            oauth: mcp.useProxySecret != null ? null : mcp.oauth,
+            server: server,
+            oauth: useProxy ? null : mcp.oauth,
+            prepareServer: createCapability == null
+                ? null
+                : () async {
+                    if (targetUrl == null || targetUrl.isEmpty) {
+                      throw StateError('Proxy connector has no resource URL');
+                    }
+                    if (meshagentProxyConfig!.user != null) {
+                      throw StateError('User proxy capabilities are bound to the signed-in owner');
+                    }
+                    final token = await createCapability(secretId: secretId!, url: targetUrl);
+                    if (!token.startsWith('msp1.')) {
+                      throw StateError('Router did not return a proxy capability');
+                    }
+                    return server.copyWith(authorization: token);
+                  },
           ),
         );
       }

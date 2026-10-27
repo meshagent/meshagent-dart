@@ -4339,6 +4339,21 @@ class Meshagent {
     return list.whereType<Map>().map((m) => m.cast<String, dynamic>()).toList();
   }
 
+  /// Delegate only this user's secret and exact connector URL for up to ten minutes.
+  Future<String> createSecretProxyCapability({required String secretId, required String url}) async {
+    final uri = Uri.parse('$baseUrl/accounts/users/me/secrets:proxy-capability');
+    final response = await httpClient.post(uri, body: jsonEncode({'secret_id': secretId, 'url': url}));
+    if (response.statusCode != 200) {
+      throw MeshagentException('Failed to authorize the selected connector. Status code: ${response.statusCode}');
+    }
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    final token = data['token'];
+    if (token is! String || !token.startsWith('msp1.')) {
+      throw MeshagentException('Invalid proxy capability response');
+    }
+    return token;
+  }
+
   Future<Secret> createUserSecret({
     required String projectId,
     required String name,
