@@ -257,17 +257,20 @@ String? _roomServiceMcpServerUrl({required ServiceSpec service, required PortSpe
   return uriBuffer.toString();
 }
 
-String? _proxyMcpServerUrl({required String? serverUrl, required String? useProxySecret, required MeshagentProxyConfig? proxyConfig}) {
-  final secretId = useProxySecret?.trim();
+({String? url, String? authorization}) _proxyMcpServer({
+  required String? serverUrl,
+  required String? secretId,
+  required MeshagentProxyConfig? proxyConfig,
+}) {
   if (serverUrl == null || secretId == null || secretId.isEmpty || proxyConfig == null) {
-    return serverUrl;
+    return (url: serverUrl, authorization: null);
   }
   final apiUrl = proxyConfig.apiUrl.trim().replaceFirst(RegExp(r'/+$'), '');
   if (apiUrl.isEmpty || proxyConfig.apiKey.trim().isEmpty) {
     throw ArgumentError('meshagent_proxy_config requires apiUrl and apiKey');
   }
   final uri = Uri.parse('$apiUrl/proxy-request');
-  return uri
+  final url = uri
       .replace(
         queryParameters: {
           'url': serverUrl,
@@ -276,6 +279,7 @@ String? _proxyMcpServerUrl({required String? serverUrl, required String? useProx
         },
       )
       .toString();
+  return (url: url, authorization: 'Bearer ${proxyConfig.apiKey}');
 }
 
 List<Connector> mcpConnectorsFromRoomServices({
@@ -297,33 +301,34 @@ List<Connector> mcpConnectorsFromRoomServices({
         if (mcp == null) {
           continue;
         }
-        if (mcp.useProxySecret != null && meshagentProxyConfig == null) {
+        final normalizedSecret = mcp.useProxySecret?.trim();
+        final secretId = normalizedSecret == null || normalizedSecret.isEmpty ? null : normalizedSecret;
+        if (secretId != null && meshagentProxyConfig == null) {
           continue;
         }
-        if (mcp.useProxySecret == null && (mcp.oauth != null || mcp.openaiConnectorId != null)) {
+        if (secretId == null && (mcp.oauth != null || mcp.openaiConnectorId != null)) {
           continue;
         }
+
+        final proxy = _proxyMcpServer(
+          serverUrl: _roomServiceMcpServerUrl(service: service, port: port, endpoint: endpoint),
+          secretId: secretId,
+          proxyConfig: meshagentProxyConfig,
+        );
 
         connectors.add(
           Connector(
             name: mcp.label,
             server: MCPServer(
               serverLabel: mcp.label,
-              serverUrl: _proxyMcpServerUrl(
-                serverUrl: _roomServiceMcpServerUrl(service: service, port: port, endpoint: endpoint),
-                useProxySecret: mcp.useProxySecret,
-                proxyConfig: meshagentProxyConfig,
-              ),
-              headers: mcp.useProxySecret != null && meshagentProxyConfig != null
-                  ? [
-                      ...?_headersFromEndpointSpec(mcp.headers),
-                      MCPHeader(name: 'Authorization', value: 'Bearer ${meshagentProxyConfig.apiKey}'),
-                    ]
+              serverUrl: proxy.url,
+              headers: proxy.authorization != null
+                  ? [...?_headersFromEndpointSpec(mcp.headers), MCPHeader(name: 'Authorization', value: proxy.authorization!)]
                   : _headersFromEndpointSpec(mcp.headers),
               requireApproval: mcp.requireApproval,
               openaiConnectorId: mcp.openaiConnectorId,
             ),
-            oauth: mcp.useProxySecret != null ? null : mcp.oauth,
+            oauth: proxy.authorization != null ? null : mcp.oauth,
           ),
         );
       }
