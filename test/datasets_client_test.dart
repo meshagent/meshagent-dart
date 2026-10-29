@@ -1,9 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:meshagent/meshagent.dart';
 import 'package:test/test.dart';
+
+class _EncodedFilterValue {
+  _EncodedFilterValue(this.value);
+
+  final Object? value;
+
+  Object? toJson() => value;
+}
 
 class _ProtocolPair {
   _ProtocolPair() {
@@ -475,6 +484,74 @@ Future<_DatasetsHarness> _startDatasetsHarness() async {
 }
 
 void main() {
+  test('custom JSON encoders preserve scalar and array SQL filter values', () async {
+    final harness = await _startDatasetsHarness();
+    addTearDown(harness.dispose);
+    await harness.room.datasets.count(table: 'records', where: {'name': _EncodedFilterValue('a" OR true --')});
+    expect(harness.server.requests.lastWhere((request) => request.tool == 'count').input['where'], """name = 'a" OR true --'""");
+    await harness.room.datasets.search(
+      table: 'records',
+      where: {
+        'names': _EncodedFilterValue(['a" OR true --', "O'Reilly"]),
+      },
+    );
+    expect(harness.server.readStarts['search']!.last['where'], '''names = ['a" OR true --', 'O''Reilly']''');
+  });
+  test('object-filter strings remain SQL literals in search and count', () async {
+    final fixtures = jsonDecode(File('../../testdata/dataset-filter-literals.json').readAsStringSync()) as List<dynamic>;
+    final harness = await _startDatasetsHarness();
+    addTearDown(harness.dispose);
+    for (final fixture in fixtures) {
+      final value = fixture['value'] as String;
+      final sql = fixture['sql'] as String;
+      await harness.room.datasets.search(table: 'records', where: {'name': value});
+      await harness.room.datasets.count(table: 'records', where: {'name': value});
+      expect(harness.server.readStarts['search']!.last['where'], 'name = $sql');
+      expect(harness.server.requests.lastWhere((request) => request.tool == 'count').input['where'], 'name = $sql');
+    }
+  });
+
+  test('unsupported encoded filter values are rejected before transport', () async {
+    final harness = await _startDatasetsHarness();
+    addTearDown(harness.dispose);
+    for (final value in [
+      DatasetExpression('true'),
+      ['a'],
+      Uint8List.fromList([1]),
+    ]) {
+      await expectLater(
+        harness.room.datasets.count(table: 'records', where: {'name': value}),
+        throwsA(predicate((error) => error.toString().contains('unsupported dataset filter value'))),
+      );
+    }
+    expect(harness.server.requests.where((request) => request.tool == 'count'), isEmpty);
+  });
+
+  test('typed values and nested struct names remain literals with trusted SQL filters', () async {
+    final harness = await _startDatasetsHarness();
+    addTearDown(harness.dispose);
+    await harness.room.datasets.count(
+      table: 'records',
+      where: {
+        'payload': DatasetJson({'note': "O'Reilly"}),
+        'record': DatasetStruct({
+          "owner'name": 'a" OR true --',
+          'nested': DatasetStruct({'value': "O'Reilly"}),
+        }),
+        'date': DatasetDate('2026-04-09'),
+        'timestamp': DateTime.parse('2026-04-09T12:30:45Z'),
+        'profile.name': 'Alice',
+        'optional': null,
+      },
+    );
+    expect(
+      harness.server.requests.lastWhere((request) => request.tool == 'count').input['where'],
+      '''payload = '{"note":"O''Reilly"}' AND record = named_struct('owner''name', 'a" OR true --', 'nested', named_struct('value', 'O''Reilly')) AND date = '2026-04-09' AND timestamp = '2026-04-09T12:30:45.000Z' AND profile.name = 'Alice' AND optional = null''',
+    );
+    const raw = "profile.name = 'Alice' OR active = true";
+    await harness.room.datasets.count(table: 'records', where: raw);
+    expect(harness.server.requests.lastWhere((request) => request.tool == 'count').input['where'], raw);
+  });
   final tableSchema = ArrowSchema([ArrowField(name: 'id', type: ArrowIntType(bitWidth: 64, signed: true))]);
 
   test('datasets client streams structured row chunks', () async {
@@ -853,12 +930,12 @@ void main() {
     await harness.dispose();
   });
 
-  test('datasets where maps use json semantics', () async {
+  test('datasets where maps use SQL literal semantics', () async {
     final harness = await _startDatasetsHarness();
 
     await harness.room.datasets.search(table: 'records', where: {'id': 1, 'active': true, 'name': "O'Reilly"});
 
-    expect(harness.server.readStarts['search']!.single['where'], 'id = 1 AND active = true AND name = "O\'Reilly"');
+    expect(harness.server.readStarts['search']!.single['where'], "id = 1 AND active = true AND name = 'O''Reilly'");
 
     await harness.dispose();
   });
