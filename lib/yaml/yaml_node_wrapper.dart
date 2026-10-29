@@ -49,6 +49,9 @@ class YamlMapWrapper extends MapBase with pkg_collection.UnmodifiableMapMixin im
   }
 
   @override
+  bool containsKey(Object? key) => _dartMap.containsKey(key);
+
+  @override
   int get hashCode => _dartMap.hashCode;
 
   @override
@@ -74,6 +77,9 @@ class _YamlMapNodes extends MapBase<dynamic, YamlNode> with pkg_collection.Unmod
     if (!_dartMap.containsKey(key)) return null;
     return _nodeForValue(_dartMap[key], _span);
   }
+
+  @override
+  bool containsKey(Object? key) => _dartMap.containsKey(key is YamlScalar ? key.value : key);
 
   @override
   int get hashCode => _dartMap.hashCode;

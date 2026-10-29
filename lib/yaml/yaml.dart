@@ -29,6 +29,12 @@ export 'yaml_node.dart' hide setSpan;
 /// These have a few small behavioral differences from the default Map
 /// implementation; for details, see the [YamlMap] class.
 ///
+/// Mapping-key hashing and comparison allow at most 100,000 visits and 128
+/// nested operations per synchronous key operation, including re-entrant map
+/// lookups. Exceeding these limits throws [YamlException], even in recovery
+/// mode. Hash traversal memoizes shared acyclic aliases; ordinary collection
+/// keys and cyclic aliases remain supported within these limits.
+///
 /// If [sourceUrl] is passed, it's used as the URL from which the YAML
 /// originated for error reporting.
 ///
