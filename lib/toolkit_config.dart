@@ -266,11 +266,7 @@ String? _roomServiceMcpServerUrl({required ServiceSpec service, required PortSpe
   return uriBuffer.toString();
 }
 
-String? _proxyMcpServerUrl({
-  required String? serverUrl,
-  required String? useProxySecret,
-  required MeshagentProxyConfig? proxyConfig,
-}) {
+String? _proxyMcpServerUrl({required String? serverUrl, required String? useProxySecret, required MeshagentProxyConfig? proxyConfig}) {
   final secretId = useProxySecret?.trim();
   if (serverUrl == null || secretId == null || secretId.isEmpty || proxyConfig == null) {
     return serverUrl;
@@ -334,7 +330,8 @@ List<Connector> mcpConnectorsFromRoomServices({
           headers: useProxy
               ? [
                   ...?headers?.where((header) => header.name.toLowerCase() != 'authorization'),
-                  if (createCapability == null) MCPHeader(name: 'Authorization', value: 'Bearer ${meshagentProxyConfig!.apiKey}'),
+                  if (targetUrl != null && targetUrl.isNotEmpty && createCapability == null)
+                    MCPHeader(name: 'Authorization', value: 'Bearer ${meshagentProxyConfig!.apiKey}'),
                 ]
               : headers,
           requireApproval: mcp.requireApproval,
