@@ -279,25 +279,46 @@ String _bytesToHex(Uint8List bytes) {
   return buffer.toString();
 }
 
+String _datasetSqlString(String value) {
+  // Lance SQL does not interpret JSON's backslash escapes inside strings.
+  return "'${value.replaceAll("'", "''")}'";
+}
+
+String _datasetSqlEncodedLiteral(Object? value) {
+  if (value is String) {
+    return _datasetSqlString(value);
+  }
+  if (value == null || value is bool || value is num) {
+    return jsonEncode(value);
+  }
+  if (value is List) {
+    return "[${value.map(_datasetSqlEncodedLiteral).join(", ")}]";
+  }
+  throw RoomServerException("unsupported dataset filter value");
+}
+
 String _datasetSqlLiteral(Object? value) {
   if (value is UuidValue) {
     return "X'${_bytesToHex(value.toBytes(validate: true))}'";
   }
   if (value is DatasetDate) {
-    return jsonEncode(value.toString());
+    return _datasetSqlString(value.toString());
   }
   if (value is DateTime) {
     final normalized = value.isUtc ? value : value.toUtc();
-    return jsonEncode(normalized.toIso8601String().replaceFirst("+00:00", "Z"));
+    return _datasetSqlString(normalized.toIso8601String().replaceFirst("+00:00", "Z"));
   }
   if (value is DatasetJson) {
-    return jsonEncode(jsonEncode(value.toJson()));
+    return _datasetSqlString(jsonEncode(value.toJson()));
   }
   if (value is DatasetStruct) {
-    final fields = value.fields.entries.map((entry) => "${jsonEncode(entry.key)}, ${_datasetSqlLiteral(entry.value)}").join(", ");
+    final fields = value.fields.entries.map((entry) => "${_datasetSqlString(entry.key)}, ${_datasetSqlLiteral(entry.value)}").join(", ");
     return "named_struct($fields)";
   }
-  return jsonEncode(_encodeRecordValue(value));
+  // Preserve JSON normalization, including custom toJson scalar/array values,
+  // before rendering the representations accepted by the native SQL parser.
+  final encoded = jsonDecode(jsonEncode(_encodeRecordValue(value)));
+  return _datasetSqlEncodedLiteral(encoded);
 }
 
 Map<String, dynamic> _rowsChunk(DatasetRows rows) {
