@@ -9,7 +9,44 @@ import 'dart:collection';
 
 import 'package:collection/collection.dart';
 
+import 'yaml_exception.dart';
 import 'yaml_node.dart';
+
+// Hashing a map can call its equality/hash callbacks again while reading values.
+// All synchronous re-entrant work must retain the same budget.
+_YamlKeyBudget? _activeBudget;
+
+T _withBudget<T>(Object? root, T Function(_YamlKeyBudget) operation) {
+  final current = _activeBudget;
+  if (current != null) return operation(current);
+  final budget = _YamlKeyBudget(root is YamlNode ? root : null);
+  _activeBudget = budget;
+  try {
+    return operation(budget);
+  } finally {
+    _activeBudget = null;
+  }
+}
+
+class _YamlKeyBudget {
+  _YamlKeyBudget(this.root);
+
+  final YamlNode? root;
+  var _remaining = 100000;
+  var _depth = 0;
+
+  T visit<T>(T Function() operation) {
+    if (_remaining-- <= 0 || _depth >= 128) {
+      throw YamlException('YAML key complexity limit exceeded.', root?.span);
+    }
+    _depth++;
+    try {
+      return operation();
+    } finally {
+      _depth--;
+    }
+  }
+}
 
 /// Returns a [Map] that compares its keys based on [deepEquals].
 Map<K, V> deepEqualsMap<K, V>() => LinkedHashMap(equals: deepEquals, hashCode: deepHashCode);
@@ -18,16 +55,22 @@ Map<K, V> deepEqualsMap<K, V>() => LinkedHashMap(equals: deepEquals, hashCode: d
 ///
 /// This considers `NaN` values to be equivalent, handles self-referential
 /// structures, and considers [YamlScalar]s to be equal to their values.
-bool deepEquals(Object? obj1, Object? obj2) => _DeepEquals().equals(obj1, obj2);
+bool deepEquals(Object? obj1, Object? obj2) =>
+    _withBudget(obj1 is YamlNode ? obj1 : obj2, (budget) => _DeepEquals(budget).equals(obj1, obj2));
 
 /// A class that provides access to the list of parent objects used for loop
 /// detection.
 class _DeepEquals {
+  _DeepEquals(this._budget);
+
+  final _YamlKeyBudget _budget;
   final _parents1 = <Object?>[];
   final _parents2 = <Object?>[];
 
   /// Returns whether [obj1] and [obj2] are structurally equivalent.
-  bool equals(Object? obj1, Object? obj2) {
+  bool equals(Object? obj1, Object? obj2) => _budget.visit(() => _equals(obj1, obj2));
+
+  bool _equals(Object? obj1, Object? obj2) {
     if (obj1 is YamlScalar) obj1 = obj1.value;
     if (obj2 is YamlScalar) obj2 = obj2.value;
 
@@ -99,28 +142,41 @@ class _DeepEquals {
 /// This supports deep equality for maps and lists, including those with
 /// self-referential structures, and returns the same hash code for
 /// [YamlScalar]s and their values.
-int deepHashCode(Object? obj) {
-  var parents = <Object?>[];
+int deepHashCode(Object? obj) => _withBudget(obj, (budget) {
+  final parents = HashSet<Object?>.identity();
+  final completed = HashMap<Object?, int>.identity();
+  var cycles = 0;
 
-  int deepHashCodeInner(Object? value) {
-    if (parents.any((parent) => identical(parent, value))) return -1;
+  int deepHashCodeInner(Object? value) => budget.visit(() {
+    if (parents.contains(value)) {
+      cycles++;
+      return -1;
+    }
+    final cached = completed[value];
+    if (cached != null) return cached;
 
     parents.add(value);
+    final initialCycles = cycles;
     try {
+      final int result;
       if (value is Map) {
         var equality = const UnorderedIterableEquality<Object?>();
-        return equality.hash(value.keys.map(deepHashCodeInner)) ^ equality.hash(value.values.map(deepHashCodeInner));
+        result = equality.hash(value.keys.map(deepHashCodeInner)) ^ equality.hash(value.values.map(deepHashCodeInner));
       } else if (value is Iterable) {
-        return const IterableEquality<Object?>().hash(value.map(deepHashCode));
+        result = const IterableEquality<Object?>().hash(value.map(deepHashCodeInner));
       } else if (value is YamlScalar) {
-        return (value.value as Object?).hashCode;
+        result = (value.value as Object?).hashCode;
       } else {
-        return value.hashCode;
+        result = value.hashCode;
       }
+      // Cyclic hashes depend on the active ancestor path. Only cache completed
+      // acyclic subgraphs, so sharing aliases cannot change structural hashing.
+      if (initialCycles == cycles) completed[value] = result;
+      return result;
     } finally {
-      parents.removeLast();
+      parents.remove(value);
     }
-  }
+  });
 
   return deepHashCodeInner(obj);
-}
+});

@@ -89,6 +89,9 @@ class YamlMap extends YamlNode with collection.MapMixin, UnmodifiableMapMixin {
 
   @override
   dynamic operator [](Object? key) => nodes[key]?.value;
+
+  @override
+  bool containsKey(Object? key) => nodes.containsKey(key);
 }
 
 // TODO(nweiz): Use UnmodifiableListMixin when issue 18970 is fixed.
