@@ -4211,10 +4211,12 @@ class Meshagent {
     String? role,
     Map<String, dynamic>? api,
     List<Map<String, dynamic>>? grants,
+    int? expiresInSeconds,
   }) async {
     final encodedProjectId = Uri.encodeComponent(projectId);
     final uri = Uri.parse('$baseUrl/accounts/projects/$encodedProjectId/participant-tokens');
     final body = <String, dynamic>{'name': name};
+    if (expiresInSeconds != null) body['expires_in_seconds'] = expiresInSeconds;
     if (grants != null) {
       body['grants'] = grants;
     } else {
