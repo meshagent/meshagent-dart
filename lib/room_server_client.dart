@@ -60,6 +60,15 @@ RoomServerException _wrapRoomConnectionError(Object? error) {
   if (error is RoomServerException) {
     return error;
   }
+  if (error is MeshagentException) {
+    final statusCode = error is NotFoundException ? 404 : error.statusCode;
+    return RoomServerException(
+      error.displayMessage,
+      statusCode: statusCode,
+      errorCode: error.errorCode,
+      retryable: statusCode != null && _isRetryableConnectStatusCode(statusCode),
+    );
+  }
   final connectStatusCode = error is ProtocolHandshakeException
       ? error.statusCode
       : websocket_connect_status.websocketConnectStatusCode(error);

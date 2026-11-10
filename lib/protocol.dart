@@ -122,6 +122,7 @@ class WebSocketProtocolChannel extends ProtocolChannel {
 
   Future<void> _startWithToken({void Function()? onDone, void Function(Object? error)? onError}) async {
     try {
+      jwt = null;
       jwt = await tokenProvider!.getToken();
       if (!_disposed) _connect(onDone: onDone, onError: onError);
     } catch (error) {

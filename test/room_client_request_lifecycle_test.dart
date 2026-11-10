@@ -225,6 +225,77 @@ Future<void> _sendWebSocketProtocolMessage(
 }
 
 void main() {
+  test('account room reconnect obtains fresh authorization and updates protocol credentials', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final tokens = <String?>[];
+    final sockets = <WebSocket>[];
+    final secondConnection = Completer<void>();
+    var issued = 0;
+    final initial = RoomConnectionInfo(
+      projectId: 'project',
+      roomName: 'test',
+      roomUrl: Uri.parse('ws://127.0.0.1:${server.port}'),
+      jwt: 'first',
+    );
+    final provider = RoomConnectionTokenProvider(
+      initialConnection: initial,
+      authorization: () async {
+        return RoomConnectionInfo(
+          projectId: initial.projectId,
+          roomName: initial.roomName,
+          roomUrl: initial.roomUrl,
+          jwt: 'fresh-${++issued}',
+        );
+      },
+    );
+    final serverTask = () async {
+      await for (final request in server) {
+        tokens.add(request.headers.value('authorization'));
+        final socket = await WebSocketTransformer.upgrade(request);
+        sockets.add(socket);
+        await _sendWebSocketProtocolMessage(
+          socket,
+          messageId: 0,
+          type: 'room_ready',
+          data: packMessage({'room_name': 'test', 'room_url': '/test', 'session_id': 'session'}),
+        );
+        await _sendWebSocketProtocolMessage(
+          socket,
+          messageId: 1,
+          type: 'connected',
+          data: packMessage({
+            'type': 'init',
+            'participantId': 'account-one',
+            'attributes': {'name': 'account-one'},
+          }),
+        );
+        if (tokens.length == 1) {
+          Timer(const Duration(milliseconds: 30), () => socket.close());
+        } else if (!secondConnection.isCompleted) {
+          secondConnection.complete();
+        }
+      }
+    }();
+    final room = RoomClient(
+      protocolFactory: WebSocketClientProtocol.createFactory(url: initial.roomUrl, tokenProvider: provider),
+      reconnectTimeout: const Duration(seconds: 3),
+    );
+    try {
+      await room.start();
+      await secondConnection.future.timeout(const Duration(seconds: 5));
+      expect(tokens, ['Bearer first', 'Bearer fresh-1']);
+      expect(issued, 1);
+      expect(room.protocol.token, 'fresh-1');
+    } finally {
+      room.dispose();
+      for (final socket in sockets) {
+        await socket.close();
+      }
+      await server.close(force: true);
+      await serverTask;
+    }
+  });
+
   test('anonymous room reconnect refreshes credentials and retains its visitor', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final cookies = <String?>[];
