@@ -6061,6 +6061,7 @@ class Meshagent {
     required List<String> redirectUris,
     required String scope,
     Map<String, dynamic>? metadata,
+    String? serviceAccountId,
   }) async {
     final encodedProjectId = Uri.encodeComponent(projectId);
     final uri = Uri.parse('$baseUrl/accounts/projects/$encodedProjectId/oauth/clients');
@@ -6070,6 +6071,7 @@ class Meshagent {
       'redirect_uris': redirectUris,
       'scope': scope,
       'metadata': metadata ?? <String, dynamic>{},
+      'service_account_id': ?serviceAccountId,
     };
 
     final response = await httpClient.post(uri, body: jsonEncode(body));
@@ -6094,6 +6096,7 @@ class Meshagent {
     List<String>? redirectUris,
     String? scope,
     Map<String, dynamic>? metadata,
+    String? serviceAccountId,
   }) async {
     final encodedProjectId = Uri.encodeComponent(projectId);
     final encodedClientId = Uri.encodeComponent(clientId);
@@ -6105,6 +6108,7 @@ class Meshagent {
     if (redirectUris != null) body['redirect_uris'] = redirectUris;
     if (scope != null) body['scope'] = scope;
     if (metadata != null) body['metadata'] = metadata;
+    if (serviceAccountId != null) body['service_account_id'] = serviceAccountId;
 
     final response = await httpClient.put(uri, body: jsonEncode(body));
 
@@ -6345,6 +6349,7 @@ class OAuthClient {
   final String scope;
   final String projectId;
   final Map<String, dynamic> metadata;
+  final String? serviceAccountId;
 
   OAuthClient({
     required this.clientId,
@@ -6355,6 +6360,7 @@ class OAuthClient {
     required this.scope,
     required this.projectId,
     required this.metadata,
+    this.serviceAccountId,
   });
 
   factory OAuthClient.fromJson(Map<String, dynamic> json) => OAuthClient(
@@ -6366,6 +6372,7 @@ class OAuthClient {
     scope: (json['scope'] as String?) ?? '',
     projectId: (json['project_id'] as String?) ?? '',
     metadata: (json['metadata'] as Map?)?.cast<String, dynamic>() ?? const {},
+    serviceAccountId: json['service_account_id'] as String?,
   );
 
   Map<String, dynamic> toJson() => {
@@ -6377,6 +6384,7 @@ class OAuthClient {
     'scope': scope,
     'project_id': projectId,
     'metadata': metadata,
+    'service_account_id': ?serviceAccountId,
   };
 }
 
