@@ -1,8 +1,72 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:meshagent/meshagent.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('agent routes expose public files or legacy websockets, never IAP or ports', () {
+  test('toolkit service round trips and invokes over HTTP with a room token', () async {
+    final service = ServiceSpec(
+      metadata: ServiceMetadata(name: 'helpers'),
+      toolkit: const ToolkitServiceSpec(
+        tools: [
+          PythonToolSpec(
+            name: 'echo',
+            source: 'async def echo(args):\n    return args',
+            inputSchema: {'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': false},
+          ),
+        ],
+      ),
+    );
+    final restored = ServiceSpec.fromJson(jsonDecode(jsonEncode(service.toJson())) as Map<String, dynamic>);
+    expect(restored.toolkit?.tools.single.name, 'echo');
+    expect(restored.toJson(), service.toJson());
+
+    final client = Meshagent(
+      baseUrl: 'http://example.test',
+      token: 'account-token',
+      client: MockClient((request) async {
+        expect(request.headers['authorization'], 'Bearer room-token');
+        expect(request.followRedirects, isFalse);
+        if (request.method == 'GET') {
+          expect(request.url.path, '/projects/project/rooms/room/toolkits');
+          return http.Response(
+            '{"toolkits":[{"name":"helpers","description":"","tools":[{"name":"echo","description":"","input_schema":{}}]}]}',
+            200,
+          );
+        }
+        expect(jsonDecode(request.body), {'x': 1});
+        if (request.url.path.endsWith('/deny')) {
+          return http.Response('{"error":{"code":"permission_denied","message":"Permission denied"}}', 403);
+        }
+        expect(request.url.path, '/projects/project/rooms/room/toolkits/helpers/tools/echo');
+        return http.Response('["result",null]', 200);
+      }),
+    );
+    addTearDown(client.close);
+    final toolkits = await client.listRoomToolkits(projectId: 'project', roomName: 'room', participantToken: 'room-token');
+    expect(toolkits.single.tools.single.name, 'echo');
+    Future<Object?> invoke(String tool) => client.invokeRoomToolkit(
+      projectId: 'project',
+      roomName: 'room',
+      participantToken: 'room-token',
+      toolkit: 'helpers',
+      tool: tool,
+      arguments: {'x': 1},
+    );
+    expect(await invoke('echo'), ['result', null]);
+    await expectLater(
+      invoke('deny'),
+      throwsA(
+        isA<MeshagentException>()
+            .having((error) => error.statusCode, 'HTTP status', 403)
+            .having((error) => error.errorCode, 'error code', 'permission_denied'),
+      ),
+    );
+  });
+
+  test('agent routes expose protected files or legacy websockets and reject ports', () {
     final base = <String, dynamic>{
       'metadata': {'name': 'agent.example.test'},
       'domain': 'agent.example.test',
@@ -15,27 +79,25 @@ void main() {
       [
         {
           'path': '/docs',
-          'targetContent': {'subpath': 'site', 'index': true},
+          'targetContent': {'subpath': 'site', 'index': true, 'iap': true},
         },
       ],
     ]) {
       final spec = RouteSpec.fromJson({...base, 'paths': paths});
       expect(RouteSpec.fromJson(spec.toJson()).paths.length, paths.length);
+      if (paths.isNotEmpty) {
+        expect(RouteSpec.fromJson(spec.toJson()).paths.single.targetContent?.iap, isTrue);
+      }
     }
-    for (final path in [
-      {'targetPort': 80},
-      {
-        'targetContent': {'iap': true},
-      },
-    ]) {
-      expect(
-        () => RouteSpec.fromJson({
-          ...base,
-          'paths': [path],
-        }),
-        throwsArgumentError,
-      );
-    }
+    expect(
+      () => RouteSpec.fromJson({
+        ...base,
+        'paths': [
+          {'targetPort': 80},
+        ],
+      }),
+      throwsArgumentError,
+    );
     final paths = [RoutePath(targetContent: RouteContentSpec())];
     final spec = RouteSpec(
       metadata: RouteMetadata(name: 'agent.example.test'),

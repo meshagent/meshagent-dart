@@ -8121,6 +8121,102 @@ class ExternalServiceSpec {
   }
 }
 
+class PythonToolSpec {
+  const PythonToolSpec({required this.name, required this.source, required this.inputSchema, this.description = '', this.entrypoint});
+
+  final String name;
+  final String source;
+  final Map<String, dynamic> inputSchema;
+  final String description;
+  final String? entrypoint;
+
+  factory PythonToolSpec.fromJson(Map<String, dynamic> json) {
+    if (json['type'] != 'python') throw FormatException('Unsupported toolkit tool type');
+    return PythonToolSpec(
+      name: json['name'] as String,
+      source: json['source'] as String,
+      inputSchema: json['input_schema'] as Map<String, dynamic>,
+      description: json['description'] as String? ?? '',
+      entrypoint: json['entrypoint'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'type': 'python',
+    'name': name,
+    'source': source,
+    'input_schema': inputSchema,
+    'description': description,
+    if (entrypoint != null) 'entrypoint': entrypoint,
+  };
+}
+
+class ToolkitConnectionHeader {
+  const ToolkitConnectionHeader({required this.name, this.value, this.secret, this.prefix = ''});
+
+  final String name;
+  final String? value;
+  final SecretValue? secret;
+  final String prefix;
+
+  factory ToolkitConnectionHeader.fromJson(Map<String, dynamic> json) => ToolkitConnectionHeader(
+    name: json['name'] as String,
+    value: json['value'] as String?,
+    secret: json['secret'] == null ? null : SecretValue.fromJson(json['secret']),
+    prefix: json['prefix'] as String? ?? '',
+  );
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    if (value != null) 'value': value,
+    if (secret != null) 'secret': secret!.toJson(),
+    if (prefix.isNotEmpty) 'prefix': prefix,
+  };
+}
+
+class ToolkitConnection {
+  const ToolkitConnection({required this.baseUrl, this.useProxySecret, this.headers = const []});
+
+  final String baseUrl;
+  final String? useProxySecret;
+  final List<ToolkitConnectionHeader> headers;
+
+  factory ToolkitConnection.fromJson(Map<String, dynamic> json) => ToolkitConnection(
+    baseUrl: json['base_url'] as String,
+    useProxySecret: json['use_proxy_secret'] as String?,
+    headers: (json['headers'] as List?)?.map((entry) => ToolkitConnectionHeader.fromJson(entry)).toList() ?? [],
+  );
+
+  Map<String, dynamic> toJson() => {
+    'base_url': baseUrl,
+    if (useProxySecret != null) 'use_proxy_secret': useProxySecret,
+    if (headers.isNotEmpty) 'headers': headers.map((header) => header.toJson()).toList(),
+  };
+}
+
+class ToolkitServiceSpec {
+  const ToolkitServiceSpec({required this.tools, this.runAs, this.connections = const {}, this.environment = const []});
+
+  final List<PythonToolSpec> tools;
+  final ServiceRunAs? runAs;
+  final Map<String, ToolkitConnection> connections;
+  final List<EnvironmentVariable> environment;
+
+  factory ToolkitServiceSpec.fromJson(Map<String, dynamic> json) => ToolkitServiceSpec(
+    tools: (json['tools'] as List).map((entry) => PythonToolSpec.fromJson(entry)).toList(),
+    runAs: json['run_as'] == null ? null : ServiceRunAs.fromJson(json['run_as']),
+    connections: (json['connections'] as Map<String, dynamic>? ?? {}).map((key, value) => MapEntry(key, ToolkitConnection.fromJson(value))),
+    environment: (json['environment'] as List?)?.map((entry) => EnvironmentVariable.fromJson(entry)).toList() ?? [],
+  );
+
+  Map<String, dynamic> toJson() => {
+    'tools': tools.map((tool) => tool.toJson()).toList(),
+    if (runAs != null) 'run_as': runAs!.toJson(),
+    if (connections.isNotEmpty) 'connections': connections.map((key, value) => MapEntry(key, value.toJson())),
+    if (environment.isNotEmpty) 'environment': environment.map((entry) => entry.toJson()).toList(),
+  };
+}
+
 class ServiceSpec {
   final Version version; // Literal["v1"]
   final ServiceMetadata metadata;
@@ -8141,11 +8237,13 @@ class ServiceSpec {
     List<PortSpec>? ports,
     this.container,
     this.external,
+    this.toolkit,
     List<AgentSpec>? agents,
   }) : ports = ports ?? [],
        agents = agents ?? [];
 
   final ExternalServiceSpec? external;
+  final ToolkitServiceSpec? toolkit;
 
   Map<String, dynamic> toJson() => {
     'version': _versionToString(version),
@@ -8156,6 +8254,7 @@ class ServiceSpec {
 
     if (container != null) 'container': container?.toJson(),
     if (external != null) 'external': external?.toJson(),
+    if (toolkit != null) 'toolkit': toolkit!.toJson(),
 
     if (ports.isNotEmpty) 'ports': ports.map((e) => e.toJson()).toList(),
     if (agents.isNotEmpty) 'agents': agents.map((e) => e.toJson()).toList(),
@@ -8177,6 +8276,7 @@ class ServiceSpec {
 
       container: json['container'] != null ? ContainerSpec.fromJson(json['container']) : null,
       external: json['external'] != null ? ExternalServiceSpec.fromJson(json['external']) : null,
+      toolkit: json['toolkit'] != null ? ToolkitServiceSpec.fromJson(json['toolkit']) : null,
     );
   }
 
@@ -8190,6 +8290,7 @@ class ServiceSpec {
     List<AgentSpec>? agents,
     ContainerSpec? container,
     ExternalServiceSpec? external,
+    ToolkitServiceSpec? toolkit,
   }) {
     return ServiceSpec(
       version: version ?? this.version,
@@ -8199,8 +8300,9 @@ class ServiceSpec {
       enabled: enabled ?? this.enabled,
       ports: ports ?? List<PortSpec>.from(this.ports),
       agents: agents ?? List<AgentSpec>.from(this.agents),
-      container: external != null ? null : container ?? this.container,
-      external: container != null ? null : external ?? this.external,
+      container: external != null || toolkit != null ? null : container ?? this.container,
+      external: container != null || toolkit != null ? null : external ?? this.external,
+      toolkit: container != null || external != null ? null : toolkit ?? this.toolkit,
     );
   }
 }
