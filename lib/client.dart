@@ -26,11 +26,11 @@ class _TokenProviderClient extends http.BaseClient {
   final AccessTokenProvider tokenProvider;
 
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    final token = await tokenProvider.getToken();
+  Future<http.StreamedResponse> send(http.BaseRequest request) async => sendWithToken(request, await tokenProvider.getToken());
 
+  Future<http.StreamedResponse> sendWithToken(http.BaseRequest request, String token) {
     request.headers['Authorization'] = 'Bearer $token';
-    request.headers['Accept'] = 'application/json';
+    request.headers.putIfAbsent('Accept', () => 'application/json');
 
     if (!request.headers.containsKey('Content-Type')) {
       request.headers['Content-Type'] = 'application/json';
@@ -1727,6 +1727,36 @@ class ScheduledTaskRunsPage {
   }
 }
 
+enum ServiceTelemetrySignal { logs, traces, metrics }
+
+class RoomToolkitToolDescription {
+  const RoomToolkitToolDescription({required this.name, required this.description, required this.inputSchema});
+
+  final String name;
+  final String description;
+  final Map<String, dynamic> inputSchema;
+
+  factory RoomToolkitToolDescription.fromJson(Map<String, dynamic> json) => RoomToolkitToolDescription(
+    name: json['name'] as String,
+    description: json['description'] as String,
+    inputSchema: json['input_schema'] as Map<String, dynamic>,
+  );
+}
+
+class RoomToolkitDescription {
+  const RoomToolkitDescription({required this.name, required this.description, required this.tools});
+
+  final String name;
+  final String description;
+  final List<RoomToolkitToolDescription> tools;
+
+  factory RoomToolkitDescription.fromJson(Map<String, dynamic> json) => RoomToolkitDescription(
+    name: json['name'] as String,
+    description: json['description'] as String,
+    tools: (json['tools'] as List).map((tool) => RoomToolkitToolDescription.fromJson(tool)).toList(),
+  );
+}
+
 /// A client to interact with the accounts routes.
 class Meshagent {
   /// Creates an instance of [Meshagent].
@@ -1734,7 +1764,7 @@ class Meshagent {
   /// [baseUrl] is the root URL of your server, e.g. 'http://localhost:8080'.
   /// [token] is your Bearer token for authorization.
   Meshagent({required this.baseUrl, required this.token, AccessTokenProvider? tokenProvider, http.Client? client})
-    : httpClient = _TokenProviderClient(client ?? http.Client(), tokenProvider ?? SimpleAccessTokenProvider(token));
+    : _httpClient = _TokenProviderClient(client ?? http.Client(), tokenProvider ?? SimpleAccessTokenProvider(token));
 
   factory Meshagent.withTokenProvider({
     required String baseUrl,
@@ -1747,11 +1777,95 @@ class Meshagent {
 
   final String baseUrl;
   final String token;
-  final http.Client httpClient;
+  final _TokenProviderClient _httpClient;
+  http.Client get httpClient => _httpClient;
 
   late final FilesClient files = FilesClient(this);
+  late final RoomDataClientFactory<DatasetsClient> datasets = RoomDataClientFactory(
+    (projectId, roomName, participantToken) =>
+        DatasetsClient.http(_roomDataBackend(projectId, roomName, participantToken, RoomDataCollection.datasets)),
+  );
+  late final RoomDataClientFactory<SqliteClient> sqlite = RoomDataClientFactory(
+    (projectId, roomName, participantToken) =>
+        SqliteClient.http(_roomDataBackend(projectId, roomName, participantToken, RoomDataCollection.sqlite)),
+  );
+
+  RoomDataHttpBackend _roomDataBackend(String projectId, String roomName, String? participantToken, RoomDataCollection collection) =>
+      RoomDataHttpBackend(
+        baseUrl: baseUrl,
+        projectId: projectId,
+        roomName: roomName,
+        collection: collection,
+        send: participantToken == null ? _httpClient.send : (request) => _httpClient.sendWithToken(request, participantToken),
+      );
 
   void close() => httpClient.close();
+
+  Future<List<RoomToolkitDescription>> listRoomToolkits({
+    required String projectId,
+    required String roomName,
+    required String participantToken,
+  }) async {
+    final result =
+        await _roomToolkitRequest('GET', ['projects', projectId, 'rooms', roomName, 'toolkits'], participantToken) as Map<String, dynamic>;
+    return (result['toolkits'] as List).map((entry) => RoomToolkitDescription.fromJson(entry)).toList();
+  }
+
+  Future<List<Map<String, dynamic>>> listServiceTelemetry({
+    required String projectId,
+    required String serviceId,
+    required ServiceTelemetrySignal signal,
+    String? roomName,
+  }) async {
+    final path = [
+      'accounts',
+      'projects',
+      projectId,
+      if (roomName != null) ...['rooms', roomName],
+      'services',
+      serviceId,
+      'telemetry',
+      signal.name,
+    ].map(Uri.encodeComponent).join('/');
+    final response = await httpClient.get(Uri.parse('${baseUrl.replaceFirst(RegExp(r'/+$'), '')}/$path'));
+    if (response.statusCode >= 400) {
+      throw MeshagentException.fromResponse('Failed to load service ${signal.name}.', response);
+    }
+    return (jsonDecode(response.body)[signal.name] as List).cast<Map<String, dynamic>>();
+  }
+
+  Future<Object?> invokeRoomToolkit({
+    required String projectId,
+    required String roomName,
+    required String participantToken,
+    required String toolkit,
+    required String tool,
+    required Map<String, dynamic> arguments,
+  }) => _roomToolkitRequest(
+    'POST',
+    ['projects', projectId, 'rooms', roomName, 'toolkits', toolkit, 'tools', tool],
+    participantToken,
+    arguments,
+  );
+
+  Future<Object?> _roomToolkitRequest(
+    String method,
+    List<String> segments,
+    String participantToken, [
+    Map<String, dynamic>? arguments,
+  ]) async {
+    final path = segments.map(Uri.encodeComponent).join('/');
+    final request = http.Request(method, Uri.parse('${baseUrl.replaceFirst(RegExp(r'/+$'), '')}/$path'))..followRedirects = false;
+    if (arguments != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode(arguments);
+    }
+    final response = await http.Response.fromStream(await _httpClient.sendWithToken(request, participantToken));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw MeshagentException.fromResponse('Room toolkit request failed.', response);
+    }
+    return jsonDecode(response.body);
+  }
 
   Future<MeshagentDeploymentConfig> getConfig() async {
     final request = http.Request('GET', Uri.parse('${baseUrl.replaceFirst(RegExp(r'/+$'), '')}/config'))..followRedirects = false;

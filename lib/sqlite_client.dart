@@ -7,6 +7,7 @@ import 'package:meshagent_dart_arrow/meshagent_dart_arrow.dart';
 
 import 'agents_client.dart';
 import 'datasets_client.dart';
+import 'room_data_client.dart';
 import 'room_server_client.dart';
 
 enum SqliteCreateMode { create, overwrite, createIfNotExists }
@@ -156,6 +157,7 @@ class _SqliteArrowWriteInputStream {
       }
       final nextChunk = await _source.next;
       if (nextChunk.ipcBytes.isEmpty) {
+        requestNext();
         continue;
       }
       yield BinaryContent(data: nextChunk.ipcBytes, headers: const {"kind": "data", "content_type": _arrowIpcStreamMimeType});
@@ -382,9 +384,12 @@ class SqliteDatabaseClient {
 }
 
 class SqliteClient {
-  SqliteClient({required this.room});
+  SqliteClient({required RoomClient room}) : _room = room, _backend = null;
+  SqliteClient.http(RoomDataHttpBackend backend) : _room = null, _backend = backend;
 
-  final RoomClient room;
+  final RoomClient? _room;
+  final RoomDataHttpBackend? _backend;
+  RoomClient get room => _room ?? (throw StateError('HTTP SQLite does not have a RoomClient'));
 
   RoomServerException _unexpectedResponseError(String operation) {
     return RoomServerException("unexpected return type from sqlite.$operation call");
@@ -395,22 +400,12 @@ class SqliteClient {
   }
 
   Future<Content> _invoke(String operation, Map<String, dynamic> input) async {
-    final output = await room.invoke(
-      toolkit: "sqlite",
-      tool: operation,
-      input: ToolContentInput(JsonContent(json: input)),
-    );
-    if (output is ToolContentOutput) {
-      if (output.content is ErrorContent) {
-        final error = output.content as ErrorContent;
-        throw RoomServerException(error.text, code: error.code);
-      }
-      return output.content;
-    }
-    throw _unexpectedResponseError(operation);
+    return _invokeContent(operation, JsonContent(json: input));
   }
 
   Future<Content> _invokeContent(String operation, Content input) async {
+    final backend = _backend;
+    if (backend != null) return backend.invoke(operation, input);
     final output = await room.invoke(toolkit: "sqlite", tool: operation, input: ToolContentInput(input));
     if (output is ToolContentOutput) {
       if (output.content is ErrorContent) {
@@ -431,6 +426,8 @@ class SqliteClient {
   }
 
   Future<void> _drainArrowWriteStream(String operation, _SqliteArrowWriteInputStream input) async {
+    final backend = _backend;
+    if (backend != null) return backend.write(operation, input.inputStream(), input.requestNext, input.close);
     final output = await _invokeStream(operation, input.inputStream());
     Object? pendingError;
     StackTrace? pendingStackTrace;
@@ -469,6 +466,11 @@ class SqliteClient {
   }
 
   SqliteArrowBatches _streamArrow(String operation, Map<String, dynamic> start) async* {
+    final backend = _backend;
+    if (backend != null) {
+      yield* backend.streamArrow(operation, start);
+      return;
+    }
     final input = _SqliteArrowReadInputStream(start: start);
     final output = await _invokeStream(operation, input.inputStream());
     input.requestNext();
@@ -930,6 +932,10 @@ class SqliteClient {
   }
 
   SqliteArrowBatches sqlStream({required String database, required String query, Object? params, List<String>? namespace}) {
+    final backend = _backend;
+    if (backend != null) {
+      return backend.streamArrow('sql', {'database': database, 'query': query, 'params': params, 'namespace': namespace});
+    }
     return (() async* {
       final result = await executeSql(database: database, query: query, params: params, namespace: namespace);
       if (result is SqliteSqlStatement) {

@@ -7,6 +7,7 @@ import 'package:meshagent_dart_arrow/meshagent_dart_arrow.dart';
 import 'package:uuid/uuid.dart';
 
 import 'agents_client.dart';
+import 'room_data_client.dart';
 import 'room_server_client.dart';
 
 enum CreateMode { create, overwrite, createIfNotExists }
@@ -400,6 +401,7 @@ class _DatasetWriteInputStream {
       }
       final nextChunk = await _source.next;
       if (nextChunk.isEmpty) {
+        requestNext();
         continue;
       }
       yield JsonContent(json: _rowsChunk(nextChunk));
@@ -476,6 +478,7 @@ class _DatasetArrowWriteInputStream {
       }
       final nextChunk = await _source.next;
       if (nextChunk.ipcBytes.isEmpty) {
+        requestNext();
         continue;
       }
       yield BinaryContent(data: nextChunk.ipcBytes, headers: const {"kind": "data", "content_type": _arrowIpcStreamMimeType});
@@ -533,9 +536,13 @@ class _DatasetArrowReadInputStream {
 }
 
 class DatasetsClient {
-  final RoomClient room;
+  final RoomClient? _room;
+  final RoomDataHttpBackend? _backend;
 
-  DatasetsClient({required this.room});
+  DatasetsClient({required RoomClient room}) : _room = room, _backend = null;
+  DatasetsClient.http(RoomDataHttpBackend backend) : _room = null, _backend = backend;
+
+  RoomClient get room => _room ?? (throw StateError('HTTP datasets do not have a RoomClient'));
 
   /// Register a read-only external dataset without transferring credentials.
   Future<void> registerTable({
@@ -549,22 +556,12 @@ class DatasetsClient {
   }
 
   Future<Content> _invoke(String operation, Map<String, dynamic> input) async {
-    final output = await room.invoke(
-      toolkit: "dataset",
-      tool: operation,
-      input: ToolContentInput(JsonContent(json: input)),
-    );
-    if (output is ToolContentOutput) {
-      if (output.content is ErrorContent) {
-        final error = output.content as ErrorContent;
-        throw RoomServerException(error.text, code: error.code);
-      }
-      return output.content;
-    }
-    throw RoomServerException("unexpected return type from datasets.$operation call");
+    return _invokeContent(operation, JsonContent(json: input));
   }
 
   Future<Content> _invokeContent(String operation, Content input) async {
+    final backend = _backend;
+    if (backend != null) return backend.invoke(operation, input);
     final output = await room.invoke(toolkit: "dataset", tool: operation, input: ToolContentInput(input));
     if (output is ToolContentOutput) {
       if (output.content is ErrorContent) {
@@ -585,6 +582,8 @@ class DatasetsClient {
   }
 
   Future<void> _drainWriteStream(String operation, _DatasetWriteInputStream input) async {
+    final backend = _backend;
+    if (backend != null) return backend.write(operation, input.inputStream(), input.requestNext, input.close);
     final output = await _invokeStream(operation, input.inputStream());
     try {
       await for (final chunk in output.stream) {
@@ -609,6 +608,8 @@ class DatasetsClient {
   }
 
   Future<void> _drainArrowWriteStream(String operation, _DatasetArrowWriteInputStream input) async {
+    final backend = _backend;
+    if (backend != null) return backend.write(operation, input.inputStream(), input.requestNext, input.close);
     final output = await _invokeStream(operation, input.inputStream());
     try {
       await for (final chunk in output.stream) {
@@ -661,6 +662,11 @@ class DatasetsClient {
   }
 
   DatasetArrowBatches _streamArrow(String operation, Map<String, dynamic> start) async* {
+    final backend = _backend;
+    if (backend != null) {
+      yield* backend.streamArrow(operation, start);
+      return;
+    }
     final input = _DatasetArrowReadInputStream(start: start);
     final output = await _invokeStream(operation, input.inputStream());
     input.requestNext();
@@ -693,13 +699,14 @@ class DatasetsClient {
     String? branch,
     double pollIntervalSeconds = 0.5,
   }) async* {
-    final input = _DatasetArrowReadInputStream(
-      start: {"kind": "start", "table": table, "namespace": namespace, "branch": branch, "poll_interval_seconds": pollIntervalSeconds},
-    );
-    final output = await _invokeStream("watch_table", input.inputStream());
-    input.requestNext();
+    final start = {"kind": "start", "table": table, "namespace": namespace, "branch": branch, "poll_interval_seconds": pollIntervalSeconds};
+    final backend = _backend;
+    final input = backend == null ? _DatasetArrowReadInputStream(start: start) : null;
+    final output = input == null ? null : await _invokeStream("watch_table", input.inputStream());
+    final events = output?.stream ?? backend!.watch(start);
+    input?.requestNext();
     try {
-      await for (final chunk in output.stream) {
+      await for (final chunk in events) {
         if (chunk is ErrorContent) {
           throw RoomServerException(chunk.text, code: chunk.code);
         }
@@ -721,7 +728,7 @@ class DatasetsClient {
             endVersion: _intHeader(chunk.headers["end_version"]),
             transactions: chunk.headers["watch_event"] == "transactions" ? _transactionsFromWatchBatch(batch) : null,
           );
-          input.requestNext();
+          input?.requestNext();
           continue;
         }
         if (chunk is JsonContent) {
@@ -740,14 +747,14 @@ class DatasetsClient {
             deletePredicate: json["predicate"]?.toString(),
             transaction: rawTransaction is Map ? Map<String, Object?>.from(rawTransaction) : null,
           );
-          input.requestNext();
+          input?.requestNext();
           continue;
         }
         throw RoomServerException("unexpected return type from datasets.watch_table call");
       }
     } finally {
-      input.close();
-      await output.inputClosed;
+      input?.close();
+      await output?.inputClosed;
     }
   }
 
@@ -1203,6 +1210,15 @@ class DatasetsClient {
     List<String>? namespace,
     String? branch,
   }) {
+    final backend = _backend;
+    if (backend != null) {
+      return backend.streamArrow('sql', {
+        'query': query,
+        'tables': (tables ?? const <TableRef>[]).map((table) => table.toJson()).toList(growable: false),
+        'namespace': namespace,
+        'branch': branch,
+      }, params: params == null ? null : ArrowIpcStreamWriter.fromTable(params).write());
+    }
     return (() async* {
       final result = await executeSql(query: query, tables: tables, params: params, namespace: namespace, branch: branch);
       if (result is DatasetSqlStatement) {
