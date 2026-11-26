@@ -37,6 +37,7 @@ const List<String> fullOAuthScopes = <String>[
   'agents:files.presign',
   'mailboxes:create',
   'mailboxes:read',
+  'mailboxes:send',
   'mailboxes:update',
   'mailboxes:delete',
   'routes:create',
@@ -87,7 +88,7 @@ const String fullOAuthScope =
     'agents:read agents:update agents:delete agents:run agents:sessions.read '
     'agents:files.list agents:files.read agents:files.write '
     'agents:files.delete agents:files.presign mailboxes:create mailboxes:read '
-    'mailboxes:update mailboxes:delete routes:create routes:read '
+    'mailboxes:send mailboxes:update mailboxes:delete routes:create routes:read '
     'routes:update routes:delete scheduledTasks:create scheduledTasks:read '
     'scheduledTasks:update scheduledTasks:delete services:create '
     'services:read services:update services:delete repositories:create '

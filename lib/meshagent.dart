@@ -17,3 +17,5 @@ export 'package:meshagent/api_keys.dart';
 export 'package:meshagent/toolkit_config.dart';
 export 'package:uuid/uuid.dart' show UuidValue;
 export 'package:meshagent/storage_connections.dart';
+
+export 'package:meshagent/mailboxes_client.dart';

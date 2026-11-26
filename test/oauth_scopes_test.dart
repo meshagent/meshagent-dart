@@ -51,6 +51,7 @@ void main() {
       'agents:files.presign',
       'mailboxes:create',
       'mailboxes:read',
+      'mailboxes:send',
       'mailboxes:update',
       'mailboxes:delete',
       'routes:create',

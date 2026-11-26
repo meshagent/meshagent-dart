@@ -667,6 +667,7 @@ class Transaction {
 }
 
 class Mailbox {
+  final String? id;
   final String address;
   final String room;
   final String? roomId;
@@ -674,9 +675,18 @@ class Mailbox {
   final bool public;
   final Map<String, String> annotations;
 
-  Mailbox({required this.address, required this.room, this.roomId, required this.queue, required this.public, required this.annotations});
+  Mailbox({
+    this.id,
+    required this.address,
+    required this.room,
+    this.roomId,
+    required this.queue,
+    required this.public,
+    required this.annotations,
+  });
 
   factory Mailbox.fromJson(Map<String, dynamic> json) => Mailbox(
+    id: json['id'] as String?,
     address: json['address'] as String,
     room: json['room'] as String,
     roomId: json['room_id'] as String?,
@@ -686,6 +696,7 @@ class Mailbox {
   );
 
   Map<String, dynamic> toJson() => {
+    'id': ?id,
     'address': address,
     'room': room,
     if (roomId != null) 'room_id': roomId,
@@ -1781,6 +1792,7 @@ class Meshagent {
   http.Client get httpClient => _httpClient;
 
   late final FilesClient files = FilesClient(this);
+  late final MailboxesClient mailboxes = MailboxesClient(this);
   late final RoomDataClientFactory<DatasetsClient> datasets = RoomDataClientFactory(
     (projectId, roomName, participantToken) =>
         DatasetsClient.http(_roomDataBackend(projectId, roomName, participantToken, RoomDataCollection.datasets)),
@@ -1930,8 +1942,8 @@ class Meshagent {
   Future<void> createMailbox({
     required String projectId,
     required String address,
-    required String room,
-    required String queue,
+    String? room,
+    String? queue,
     bool public = false,
     Map<String, String> annotations = const {},
   }) async {
@@ -1962,8 +1974,8 @@ class Meshagent {
   Future<void> updateMailbox({
     required String projectId,
     required String address,
-    required String room,
-    required String queue,
+    String? room,
+    String? queue,
     bool public = false,
     Map<String, String> annotations = const {},
   }) async {
@@ -1980,6 +1992,19 @@ class Meshagent {
         'Status code: ${response.statusCode}, body: ${response.body}',
       );
     }
+  }
+
+  Future<MailSubmission> sendFromMailbox({required String projectId, required String address, required MailSendRequest request}) async {
+    final path = ['accounts', 'projects', projectId, 'mailboxes', address, 'send'].map(Uri.encodeComponent).join('/');
+    final response = await httpClient.post(
+      Uri.parse('${baseUrl.replaceFirst(RegExp(r'/+$'), '')}/$path'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 202) {
+      throw MeshagentException.fromResponse('Failed to send email.', response);
+    }
+    return MailSubmission.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
   }
 
   /// GET /accounts/projects/{project_id}/mailboxes/{address}
@@ -2015,10 +2040,7 @@ class Meshagent {
     final response = await httpClient.get(uri);
 
     if (response.statusCode >= 400) {
-      throw MeshagentException(
-        'Failed to list mailboxes. '
-        'Status code: ${response.statusCode}, body: ${response.body}',
-      );
+      throw MeshagentException.fromResponse('Failed to list mailboxes.', response);
     }
 
     final data = jsonDecode(response.body) as Map<String, dynamic>;
