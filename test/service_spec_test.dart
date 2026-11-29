@@ -36,26 +36,31 @@ void main() {
             200,
           );
         }
-        expect(jsonDecode(request.body), {'x': 1});
+        expect((unpackContent(request.bodyBytes) as JsonContent).json, {'x': 1});
         if (request.url.path.endsWith('/deny')) {
           return http.Response('{"error":{"code":"permission_denied","message":"Permission denied"}}', 403);
         }
         expect(request.url.path, '/projects/project/rooms/room/toolkits/helpers/tools/echo');
-        return http.Response('["result",null]', 200);
+        return http.Response(
+          'event: result\ndata: {"content":{"type":"text","text":"result"}}\n\n'
+          'event: close\ndata: {"content":{"type":"control","method":"close"}}\n\n',
+          200,
+          headers: {'content-type': 'text/event-stream'},
+        );
       }),
     );
     addTearDown(client.close);
     final toolkits = await client.listRoomToolkits(projectId: 'project', roomName: 'room', participantToken: 'room-token');
     expect(toolkits.single.tools.single.name, 'echo');
-    Future<Object?> invoke(String tool) => client.invokeRoomToolkit(
+    Future<ToolCallOutput> invoke(String tool) => client.invokeRoomToolkit(
       projectId: 'project',
       roomName: 'room',
       participantToken: 'room-token',
       toolkit: 'helpers',
       tool: tool,
-      arguments: {'x': 1},
+      input: ToolContentInput(JsonContent(json: {'x': 1})),
     );
-    expect(await invoke('echo'), ['result', null]);
+    expect(((await invoke('echo') as ToolContentOutput).content as TextContent).text, 'result');
     await expectLater(
       invoke('deny'),
       throwsA(

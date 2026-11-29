@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:meshagent/meshagent.dart';
+import 'src/toolkit_stream.dart';
 
 String? _jsonString(Object? value) => value is String ? value : null;
 
@@ -1846,32 +1847,38 @@ class Meshagent {
     return (jsonDecode(response.body)[signal.name] as List).cast<Map<String, dynamic>>();
   }
 
-  Future<Object?> invokeRoomToolkit({
+  Future<ToolCallOutput> invokeRoomToolkit({
     required String projectId,
     required String roomName,
     required String participantToken,
     required String toolkit,
     required String tool,
-    required Map<String, dynamic> arguments,
-  }) => _roomToolkitRequest(
-    'POST',
-    ['projects', projectId, 'rooms', roomName, 'toolkits', toolkit, 'tools', tool],
-    participantToken,
-    arguments,
-  );
+    required ToolInput input,
+    bool? websocket,
+  }) async {
+    final path = ['projects', projectId, 'rooms', roomName, 'toolkits', toolkit, 'tools', tool].map(Uri.encodeComponent).join('/');
+    final uri = Uri.parse('${baseUrl.replaceFirst(RegExp(r'/+$'), '')}/$path');
+    if (websocket ?? input is ToolStreamInput) return readToolkitResult(toolkitWebSocket(uri, participantToken, input));
+    if (input is! ToolContentInput) throw ArgumentError('Streamed input requires WebSocket');
+    final request = http.Request('POST', uri)
+      ..followRedirects = false
+      ..headers['Content-Type'] = toolkitContentType
+      ..headers['Accept'] = 'text/event-stream'
+      ..bodyBytes = input.content.pack();
+    final response = await _httpClient.sendWithToken(request, participantToken);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw MeshagentException.fromResponse('Room toolkit request failed.', await http.Response.fromStream(response));
+    }
+    if (!(response.headers['content-type'] ?? '').startsWith('text/event-stream')) {
+      await response.stream.listen(null).cancel();
+      throw MeshagentException('Expected a toolkit SSE response');
+    }
+    return readToolkitResult(toolkitSse(response.stream));
+  }
 
-  Future<Object?> _roomToolkitRequest(
-    String method,
-    List<String> segments,
-    String participantToken, [
-    Map<String, dynamic>? arguments,
-  ]) async {
+  Future<Object?> _roomToolkitRequest(String method, List<String> segments, String participantToken) async {
     final path = segments.map(Uri.encodeComponent).join('/');
     final request = http.Request(method, Uri.parse('${baseUrl.replaceFirst(RegExp(r'/+$'), '')}/$path'))..followRedirects = false;
-    if (arguments != null) {
-      request.headers['Content-Type'] = 'application/json';
-      request.body = jsonEncode(arguments);
-    }
     final response = await http.Response.fromStream(await _httpClient.sendWithToken(request, participantToken));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw MeshagentException.fromResponse('Room toolkit request failed.', response);
