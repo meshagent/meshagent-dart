@@ -6490,6 +6490,10 @@ Content unpackContent(Uint8List data) {
   final header = jsonDecode(splitMessageHeader(data)) as Map<String, dynamic>;
   final payload = splitMessagePayload(data);
 
+  return unpackContentParts(header, payload);
+}
+
+Content unpackContentParts(Map<String, dynamic> header, Uint8List payload) {
   final typeKey = header['type'] as String;
   final unpacker = _contentTypes[typeKey];
   if (unpacker == null) {
