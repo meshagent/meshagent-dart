@@ -50,16 +50,11 @@ void main() {
       }),
     );
     addTearDown(client.close);
-    final toolkits = await client.listRoomToolkits(projectId: 'project', roomName: 'room', participantToken: 'room-token');
+    final room = client.room(projectId: 'project', name: 'room', participantToken: 'room-token');
+    final toolkits = await room.listToolkits();
     expect(toolkits.single.tools.single.name, 'echo');
-    Future<ToolCallOutput> invoke(String tool) => client.invokeRoomToolkit(
-      projectId: 'project',
-      roomName: 'room',
-      participantToken: 'room-token',
-      toolkit: 'helpers',
-      tool: tool,
-      input: ToolContentInput(JsonContent(json: {'x': 1})),
-    );
+    final toolkit = room.toolkit('helpers');
+    Future<ToolCallOutput> invoke(String tool) => toolkit.invoke(tool, ToolContentInput(JsonContent(json: {'x': 1})));
     expect(((await invoke('echo') as ToolContentOutput).content as TextContent).text, 'result');
     await expectLater(
       invoke('deny'),

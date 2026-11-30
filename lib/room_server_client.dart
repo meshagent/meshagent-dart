@@ -8026,6 +8026,46 @@ class ScheduledTaskQueueSpec {
   Map<String, dynamic> toJson() => {'name': name, 'payload': payload, if (storageWritePath != null) 'storage_write_path': storageWritePath};
 }
 
+class ScheduledTaskScriptSpec {
+  const ScheduledTaskScriptSpec({
+    required this.source,
+    this.entrypoint = 'run',
+    this.runAs,
+    this.connections = const {},
+    this.environment = const [],
+  });
+
+  final String source;
+  final String entrypoint;
+  final ServiceRunAs? runAs;
+  final Map<String, ToolkitConnection> connections;
+  final List<EnvironmentVariable> environment;
+
+  factory ScheduledTaskScriptSpec.fromJson(Map<String, dynamic> json) {
+    if (json['type'] != null && json['type'] != 'python') {
+      throw ArgumentError('Scheduled task script type must be python');
+    }
+    return ScheduledTaskScriptSpec(
+      source: json['source'] as String,
+      entrypoint: json['entrypoint'] as String? ?? 'run',
+      runAs: json['run_as'] == null ? null : ServiceRunAs.fromJson(json['run_as']),
+      connections: (json['connections'] as Map<String, dynamic>? ?? {}).map(
+        (key, value) => MapEntry(key, ToolkitConnection.fromJson(value)),
+      ),
+      environment: (json['environment'] as List?)?.map((entry) => EnvironmentVariable.fromJson(entry)).toList() ?? [],
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'type': 'python',
+    'source': source,
+    'entrypoint': entrypoint,
+    if (runAs != null) 'run_as': runAs!.toJson(),
+    if (connections.isNotEmpty) 'connections': connections.map((key, value) => MapEntry(key, value.toJson())),
+    if (environment.isNotEmpty) 'environment': environment.map((entry) => entry.toJson()).toList(),
+  };
+}
+
 class ScheduledTaskSpec {
   ScheduledTaskSpec({
     this.version = 'v1',
@@ -8036,11 +8076,10 @@ class ScheduledTaskSpec {
     this.once = false,
     this.queue,
     this.container,
+    this.script,
   }) : metadata = metadata ?? ScheduledTaskMetadata() {
-    final hasQueue = queue != null;
-    final hasContainer = container != null;
-    if (hasQueue == hasContainer) {
-      throw ArgumentError('ScheduledTaskSpec requires exactly one of queue or container');
+    if ([queue, container, script].whereType<Object>().length != 1) {
+      throw ArgumentError('ScheduledTaskSpec requires exactly one of queue, container, or script');
     }
   }
 
@@ -8052,6 +8091,7 @@ class ScheduledTaskSpec {
   final bool once;
   final ScheduledTaskQueueSpec? queue;
   final ContainerSpec? container;
+  final ScheduledTaskScriptSpec? script;
 
   factory ScheduledTaskSpec.fromYaml(String yaml) {
     return ScheduledTaskSpec.fromJson(jsonDecode(jsonEncode(loadYaml(yaml))));
@@ -8067,6 +8107,7 @@ class ScheduledTaskSpec {
       once: json['once'] as bool? ?? false,
       queue: json['queue'] == null ? null : ScheduledTaskQueueSpec.fromJson((json['queue'] as Map).cast<String, dynamic>()),
       container: json['container'] == null ? null : ContainerSpec.fromJson((json['container'] as Map).cast<String, dynamic>()),
+      script: json['script'] == null ? null : ScheduledTaskScriptSpec.fromJson((json['script'] as Map).cast<String, dynamic>()),
     );
   }
 
@@ -8077,6 +8118,7 @@ class ScheduledTaskSpec {
     bool? once,
     ScheduledTaskQueueSpec? queue,
     ContainerSpec? container,
+    ScheduledTaskScriptSpec? script,
   }) {
     return ScheduledTaskSpec(
       version: version,
@@ -8085,8 +8127,9 @@ class ScheduledTaskSpec {
       schedule: schedule ?? this.schedule,
       active: active ?? this.active,
       once: once ?? this.once,
-      queue: container != null ? null : queue ?? this.queue,
-      container: queue != null ? null : container ?? this.container,
+      queue: container != null || script != null ? null : queue ?? this.queue,
+      container: queue != null || script != null ? null : container ?? this.container,
+      script: queue != null || container != null ? null : script ?? this.script,
     );
   }
 
@@ -8099,6 +8142,7 @@ class ScheduledTaskSpec {
     'once': once,
     if (queue != null) 'queue': queue!.toJson(),
     if (container != null) 'container': container!.toJson(),
+    if (script != null) 'script': script!.toJson(),
   };
 }
 

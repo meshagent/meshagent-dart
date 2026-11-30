@@ -14,15 +14,6 @@ const _arrow = 'application/vnd.apache.arrow.stream';
 typedef RoomDataRequestSender = Future<http.StreamedResponse> Function(http.BaseRequest request);
 typedef _Route = (String method, String suffix, String key);
 
-class RoomDataClientFactory<T> {
-  const RoomDataClientFactory(this._create);
-
-  final T Function(String projectId, String roomName, String? participantToken) _create;
-
-  T forRoom({required String projectId, required String roomName, String? participantToken}) =>
-      _create(projectId, roomName, participantToken);
-}
-
 enum RoomDataCollection { datasets, sqlite }
 
 const _tables = <String, _Route>{
@@ -75,16 +66,9 @@ const _datasetActions = {
 };
 
 class RoomDataHttpBackend {
-  RoomDataHttpBackend({
-    required String baseUrl,
-    required String projectId,
-    required String roomName,
-    required this.collection,
-    required RoomDataRequestSender send,
-  }) : _send = send,
-       _root =
-           "${baseUrl.replaceFirst(RegExp(r'/+$'), '')}/projects/${Uri.encodeComponent(projectId)}/rooms/"
-           "${Uri.encodeComponent(roomName)}/${collection.name}";
+  RoomDataHttpBackend({required String roomUrl, required this.collection, required RoomDataRequestSender send})
+    : _send = send,
+      _root = '$roomUrl/${collection.name}';
 
   final String _root;
   final RoomDataCollection collection;
