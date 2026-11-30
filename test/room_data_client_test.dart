@@ -41,8 +41,8 @@ void main() {
         addTearDown(room.dispose);
         await room.start();
       }
-      final datasets = room?.datasets ?? api.datasets.forRoom(projectId: 'project', roomName: 'room');
-      final sqlite = room?.sqlite ?? api.sqlite.forRoom(projectId: 'project', roomName: 'room');
+      final datasets = room?.datasets ?? api.room(projectId: 'project', name: 'room').datasets;
+      final sqlite = room?.sqlite ?? api.room(projectId: 'project', name: 'room').sqlite;
       final namespace = ['sdk-dart', transport];
       await datasets.createTableWithArrowSchema(
         name: 'events',
@@ -83,8 +83,8 @@ void main() {
       }),
     );
     addTearDown(api.close);
-    final datasets = api.datasets.forRoom(projectId: 'p', roomName: 'r');
-    final sqlite = api.sqlite.forRoom(projectId: 'p', roomName: 'r', participantToken: 'participant');
+    final datasets = api.room(projectId: 'p', name: 'r').datasets;
+    final sqlite = api.room(projectId: 'p', name: 'r', participantToken: 'participant').sqlite;
     expect(await datasets.listTables(namespace: ['team', 'reports']), ['messages']);
     expect(await sqlite.listDatabases(), ['app']);
     expect(calls.first.url.path, '$_root/datasets');
@@ -118,8 +118,8 @@ void main() {
       addTearDown(api.close);
       final rows = StreamIterator(
         collection == 'datasets'
-            ? api.datasets.forRoom(projectId: 'p', roomName: 'r').sqlStream(query: 'SELECT id')
-            : api.sqlite.forRoom(projectId: 'p', roomName: 'r').sqlStream(database: 'app', query: 'SELECT id'),
+            ? api.room(projectId: 'p', name: 'r').datasets.sqlStream(query: 'SELECT id')
+            : api.room(projectId: 'p', name: 'r').sqlite.sqlStream(database: 'app', query: 'SELECT id'),
       );
       try {
         expect(await rows.moveNext().timeout(const Duration(seconds: 2)), isTrue);
@@ -167,7 +167,7 @@ void main() {
       }),
     );
     addTearDown(api.close);
-    final dataset = api.datasets.forRoom(projectId: 'p', roomName: 'r');
+    final dataset = api.room(projectId: 'p', name: 'r').datasets;
     await dataset.createTableWithArrowSchema(name: 'items', schema: _schema, batches: Stream.fromIterable([_batch(1), _batch(2)]));
     await upload.future;
     final event = await dataset.watchTable(table: 'items').first.timeout(const Duration(seconds: 2));

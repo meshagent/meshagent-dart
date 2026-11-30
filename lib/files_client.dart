@@ -132,9 +132,10 @@ class MeshagentDeploymentConfig {
 
 /// Shares its owning client's HTTP transport and current credentials.
 class FilesClient {
-  FilesClient(this._client);
+  FilesClient(this._client, {Future<http.StreamedResponse> Function(http.BaseRequest)? send}) : _sendRequest = send;
 
   final Meshagent _client;
+  final Future<http.StreamedResponse> Function(http.BaseRequest)? _sendRequest;
   Future<Uri>? _discovery;
 
   TargetFilesClient forRoom({required String projectId, required String roomName}) =>
@@ -142,6 +143,7 @@ class FilesClient {
   TargetFilesClient forAgent({required String projectId, required String agentName}) =>
       forTarget(FilesTarget(projectId: projectId, kind: FilesTargetKind.agent, name: agentName));
   TargetFilesClient forTarget(FilesTarget target) => TargetFilesClient._(this, target);
+  TargetFilesClient forSite(FilesTargetKind kind) => TargetFilesClient._(this, null, siteKind: kind);
 
   Future<Uri> _endpoint() => _discovery ??= _discover().catchError((Object error, StackTrace stack) {
     _discovery = null;
@@ -170,7 +172,7 @@ class FilesClient {
 
   Future<http.StreamedResponse> _send(http.BaseRequest request) async {
     request.followRedirects = false;
-    final response = await _client.httpClient.send(request);
+    final response = await (_sendRequest ?? _client.httpClient.send)(request);
     if (response.statusCode >= 200 && response.statusCode < 300) return response;
     final body = await _bounded(response.stream, 64 * 1024);
     throw MeshagentException.fromResponse(
@@ -209,20 +211,48 @@ class _FilesUploadRequest extends http.BaseRequest with http.Abortable {
 }
 
 class TargetFilesClient {
-  TargetFilesClient._(this._files, this.target);
+  TargetFilesClient._(this._files, this._target, {FilesTargetKind? siteKind}) : _siteKind = siteKind;
 
   final FilesClient _files;
-  final FilesTarget target;
+  final FilesTargetKind? _siteKind;
+  FilesTarget? _target;
+  Future<FilesTarget>? _identity;
+
+  String? get _site =>
+      _siteKind == null ? null : '${_files._client.baseUrl.replaceFirst(RegExp(r'/+$'), '')}/.well-known/meshagent/${_siteKind.name}';
+
+  FilesTarget get target => _target ?? (throw StateError('Call getTarget() to resolve the site files target'));
+
+  Future<FilesTarget> getTarget() async {
+    if (_target case final target?) return target;
+    return _identity ??= _resolveTarget().whenComplete(() => _identity = null);
+  }
+
+  Future<FilesTarget> _resolveTarget() async {
+    final site = _site;
+    final kind = _siteKind;
+    if (site == null || kind == null) throw StateError('Files target is missing');
+    final data = await _files._json(http.Request('GET', Uri.parse(site)));
+    if (data['kind'] != kind.name) throw MeshagentException('Unexpected site files target');
+    return _target = FilesTarget(projectId: data['project_id'] as String, kind: kind, name: data['name'] as String);
+  }
+
+  Future<Uri> _url(String path, [Map<String, String>? query]) async {
+    final site = _site;
+    if (site == null) return _files._url(target, path, query);
+    final encodedPath = _path(path).split('/').map(Uri.encodeComponent).join('/');
+    return Uri.parse('$site/files/$encodedPath').replace(queryParameters: query);
+  }
 
   FileLocation location(String path) => FileLocation(target: target, path: path);
 
   Future<FilePermissions> permissions(String path) async =>
-      FilePermissions.fromJson(await _files._json(http.Request('GET', await _files._url(target, path, {'permissions': ''}))));
+      FilePermissions.fromJson(await _files._json(http.Request('GET', await _url(path, {'permissions': ''}))));
 
   Future<FilesPage> listPage({String path = '', String? continuationToken, int limit = 1000}) async {
     _path(path);
     if (limit < 1 || limit > 1000) throw ArgumentError.value(limit, 'limit', 'Expected 1–1000');
-    final url = await _files._url(target, '', {'list': '', 'prefix': path, 'limit': '$limit', 'continuation_token': ?continuationToken});
+    final url = await _url('', {'list': '', 'prefix': path, 'limit': '$limit', 'continuation_token': ?continuationToken});
     return FilesPage.fromJson(await _files._json(http.Request('GET', url)));
   }
 
@@ -240,7 +270,7 @@ class TargetFilesClient {
   }
 
   Future<FileMetadata> stat(String path) async {
-    final response = await _files._send(http.Request('HEAD', await _files._url(target, path)));
+    final response = await _files._send(http.Request('HEAD', await _url(path)));
     await response.stream.drain<void>();
     return FileMetadata(
       path: path,
@@ -263,7 +293,7 @@ class TargetFilesClient {
   }
 
   Stream<List<int>> downloadStream(String path, {Future<void>? abortTrigger}) async* {
-    final response = await _files._send(http.AbortableRequest('GET', await _files._url(target, path), abortTrigger: abortTrigger));
+    final response = await _files._send(http.AbortableRequest('GET', await _url(path), abortTrigger: abortTrigger));
     yield* response.stream;
   }
 
@@ -304,17 +334,16 @@ class TargetFilesClient {
     Future<void>? abortTrigger,
   }) async {
     if (ifMatch != null && ifMatch.trim().isEmpty) throw ArgumentError.value(ifMatch, 'ifMatch', 'ETag must not be empty');
-    final request =
-        _FilesUploadRequest('PUT', await _files._url(target, path, {'overwrite': '$overwrite'}), data, abortTrigger: abortTrigger)
-          ..headers['Content-Type'] = contentType
-          ..contentLength = contentLength;
+    final request = _FilesUploadRequest('PUT', await _url(path, {'overwrite': '$overwrite'}), data, abortTrigger: abortTrigger)
+      ..headers['Content-Type'] = contentType
+      ..contentLength = contentLength;
     if (ifMatch != null) request.headers['If-Match'] = ifMatch;
     final response = await _files._send(request);
     await response.stream.drain<void>();
   }
 
   Future<void> delete(String path, {bool recursive = false}) async {
-    final response = await _files._send(http.Request('DELETE', await _files._url(target, path, {'recursive': '$recursive'})));
+    final response = await _files._send(http.Request('DELETE', await _url(path, {'recursive': '$recursive'})));
     await response.stream.drain<void>();
   }
 
@@ -325,7 +354,7 @@ class TargetFilesClient {
       _action(destination, 'move', {'source': source.toJson(), 'overwrite': overwrite});
 
   Future<void> _action(String path, String action, Map<String, dynamic> body) async {
-    final request = http.Request('POST', await _files._url(target, path, {'action': action}))
+    final request = http.Request('POST', await _url(path, {'action': action}))
       ..headers['Content-Type'] = 'application/json'
       ..body = jsonEncode(body);
     final response = await _files._send(request);
@@ -335,11 +364,16 @@ class TargetFilesClient {
   Future<PresignedFileUrl> presign(String path, {PresignedFileMethod method = PresignedFileMethod.get, int expiresIn = 3600}) async {
     _path(path);
     if (expiresIn < 1 || expiresIn > 604800) throw ArgumentError.value(expiresIn, 'expiresIn', 'Expected 1–604800 seconds');
-    final base = await _files._endpoint();
-    final url = base.replace(pathSegments: [...base.pathSegments.where((part) => part.isNotEmpty), 'v1', 'presign']);
+    final site = _site;
+    final url = Uri.parse(site == null ? '${await _files._endpoint()}/v1/presign' : '$site/files:presign');
     final request = http.Request('POST', url)
       ..headers['Content-Type'] = 'application/json'
-      ..body = jsonEncode({'target': target.toJson(), 'path': path, 'method': method.name.toUpperCase(), 'expires_in': expiresIn});
+      ..body = jsonEncode({
+        'target': (await getTarget()).toJson(),
+        'path': path,
+        'method': method.name.toUpperCase(),
+        'expires_in': expiresIn,
+      });
     return PresignedFileUrl.fromJson(await _files._json(request));
   }
 }

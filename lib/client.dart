@@ -40,6 +40,8 @@ class _TokenProviderClient extends http.BaseClient {
     return _inner.send(request);
   }
 
+  Future<http.StreamedResponse> sendWithoutToken(http.BaseRequest request) => _inner.send(request);
+
   @override
   void close() {
     _inner.close();
@@ -1667,6 +1669,28 @@ class _UpdateScheduledTaskRequest {
   Map<String, dynamic> toJson() => {'spec': spec.toJson()};
 }
 
+class ScheduledScriptStackFrame {
+  const ScheduledScriptStackFrame({required this.line, required this.column});
+
+  final int line;
+  final int column;
+
+  factory ScheduledScriptStackFrame.fromJson(Map<String, dynamic> json) =>
+      ScheduledScriptStackFrame(line: json['line'] as int, column: json['column'] as int);
+}
+
+class ScheduledScriptDiagnostic {
+  const ScheduledScriptDiagnostic({required this.kind, required this.stack});
+
+  final String kind;
+  final List<ScheduledScriptStackFrame> stack;
+
+  factory ScheduledScriptDiagnostic.fromJson(Map<String, dynamic> json) => ScheduledScriptDiagnostic(
+    kind: json['kind'] as String,
+    stack: (json['stack'] as List).cast<Map<String, dynamic>>().map(ScheduledScriptStackFrame.fromJson).toList(),
+  );
+}
+
 class ScheduledTaskRun {
   ScheduledTaskRun({
     required this.id,
@@ -1678,6 +1702,8 @@ class ScheduledTaskRun {
     required this.target,
     required this.status,
     this.error,
+    this.errorCode,
+    this.diagnostic,
     this.containerId,
     required this.scheduledTime,
     this.timeoutAt,
@@ -1697,6 +1723,8 @@ class ScheduledTaskRun {
   final String status;
   final int attemptCount;
   final String? error;
+  final String? errorCode;
+  final ScheduledScriptDiagnostic? diagnostic;
   final String? containerId;
   final DateTime scheduledTime;
   final DateTime? timeoutAt;
@@ -1715,6 +1743,8 @@ class ScheduledTaskRun {
     status: json['status'] as String,
     attemptCount: _parseInt(json['attempt_count']),
     error: json['error'] as String?,
+    errorCode: json['error_code'] as String?,
+    diagnostic: json['diagnostic'] == null ? null : ScheduledScriptDiagnostic.fromJson(json['diagnostic'] as Map<String, dynamic>),
     containerId: json['container_id'] as String?,
     scheduledTime: DateTime.parse(json['scheduled_time'] as String),
     timeoutAt: json['timeout_at'] == null ? null : DateTime.parse(json['timeout_at'] as String),
@@ -1775,7 +1805,7 @@ class Meshagent {
   ///
   /// [baseUrl] is the root URL of your server, e.g. 'http://localhost:8080'.
   /// [token] is your Bearer token for authorization.
-  Meshagent({required this.baseUrl, required this.token, AccessTokenProvider? tokenProvider, http.Client? client})
+  Meshagent({required this.baseUrl, this.token = '', AccessTokenProvider? tokenProvider, http.Client? client})
     : _httpClient = _TokenProviderClient(client ?? http.Client(), tokenProvider ?? SimpleAccessTokenProvider(token));
 
   factory Meshagent.withTokenProvider({
@@ -1792,37 +1822,19 @@ class Meshagent {
   final _TokenProviderClient _httpClient;
   http.Client get httpClient => _httpClient;
 
-  late final FilesClient files = FilesClient(this);
+  late final FilesClient _files = FilesClient(this);
   late final MailboxesClient mailboxes = MailboxesClient(this);
-  late final RoomDataClientFactory<DatasetsClient> datasets = RoomDataClientFactory(
-    (projectId, roomName, participantToken) =>
-        DatasetsClient.http(_roomDataBackend(projectId, roomName, participantToken, RoomDataCollection.datasets)),
-  );
-  late final RoomDataClientFactory<SqliteClient> sqlite = RoomDataClientFactory(
-    (projectId, roomName, participantToken) =>
-        SqliteClient.http(_roomDataBackend(projectId, roomName, participantToken, RoomDataCollection.sqlite)),
-  );
+  RoomRestClient room({String? name, String? projectId, String? participantToken, AccessTokenProvider? participantTokenProvider}) =>
+      RoomRestClient._(this, name, projectId, participantToken, participantTokenProvider);
 
-  RoomDataHttpBackend _roomDataBackend(String projectId, String roomName, String? participantToken, RoomDataCollection collection) =>
-      RoomDataHttpBackend(
-        baseUrl: baseUrl,
-        projectId: projectId,
-        roomName: roomName,
-        collection: collection,
-        send: participantToken == null ? _httpClient.send : (request) => _httpClient.sendWithToken(request, participantToken),
-      );
+  ManagedAgentRestClient agent({String? name, String? projectId}) => ManagedAgentRestClient._(this, name, projectId);
+
+  MailboxClient mailbox({required String address, required String projectId}) =>
+      MailboxClient(this, projectId: projectId, address: address);
+
+  TargetFilesClient _siteFiles(FilesTargetKind kind) => FilesClient(this, send: _httpClient.sendWithoutToken).forSite(kind);
 
   void close() => httpClient.close();
-
-  Future<List<RoomToolkitDescription>> listRoomToolkits({
-    required String projectId,
-    required String roomName,
-    required String participantToken,
-  }) async {
-    final result =
-        await _roomToolkitRequest('GET', ['projects', projectId, 'rooms', roomName, 'toolkits'], participantToken) as Map<String, dynamic>;
-    return (result['toolkits'] as List).map((entry) => RoomToolkitDescription.fromJson(entry)).toList();
-  }
 
   Future<List<Map<String, dynamic>>> listServiceTelemetry({
     required String projectId,
@@ -1847,17 +1859,7 @@ class Meshagent {
     return (jsonDecode(response.body)[signal.name] as List).cast<Map<String, dynamic>>();
   }
 
-  Future<ToolCallOutput> invokeRoomToolkit({
-    required String projectId,
-    required String roomName,
-    required String participantToken,
-    required String toolkit,
-    required String tool,
-    required ToolInput input,
-    bool? websocket,
-  }) async {
-    final path = ['projects', projectId, 'rooms', roomName, 'toolkits', toolkit, 'tools', tool].map(Uri.encodeComponent).join('/');
-    final uri = Uri.parse('${baseUrl.replaceFirst(RegExp(r'/+$'), '')}/$path');
+  Future<ToolCallOutput> _invokeToolkit(Uri uri, String? participantToken, ToolInput input, {bool? websocket}) async {
     if (websocket ?? input is ToolStreamInput) return readToolkitResult(toolkitWebSocket(uri, participantToken, input));
     if (input is! ToolContentInput) throw ArgumentError('Streamed input requires WebSocket');
     final request = http.Request('POST', uri)
@@ -1865,7 +1867,7 @@ class Meshagent {
       ..headers['Content-Type'] = toolkitContentType
       ..headers['Accept'] = 'text/event-stream'
       ..bodyBytes = input.content.pack();
-    final response = await _httpClient.sendWithToken(request, participantToken);
+    final response = await _sendToolkit(request, participantToken);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw MeshagentException.fromResponse('Room toolkit request failed.', await http.Response.fromStream(response));
     }
@@ -1876,14 +1878,17 @@ class Meshagent {
     return readToolkitResult(toolkitSse(response.stream));
   }
 
-  Future<Object?> _roomToolkitRequest(String method, List<String> segments, String participantToken) async {
-    final path = segments.map(Uri.encodeComponent).join('/');
-    final request = http.Request(method, Uri.parse('${baseUrl.replaceFirst(RegExp(r'/+$'), '')}/$path'))..followRedirects = false;
-    final response = await http.Response.fromStream(await _httpClient.sendWithToken(request, participantToken));
+  Future<http.StreamedResponse> _sendToolkit(http.BaseRequest request, String? token) =>
+      token == null ? _httpClient.sendWithoutToken(request) : _httpClient.sendWithToken(request, token);
+
+  Future<List<RoomToolkitDescription>> _listToolkits(Uri uri, String? participantToken) async {
+    final request = http.Request('GET', uri)..followRedirects = false;
+    final response = await http.Response.fromStream(await _sendToolkit(request, participantToken));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw MeshagentException.fromResponse('Room toolkit request failed.', response);
     }
-    return jsonDecode(response.body);
+    final result = jsonDecode(response.body) as Map<String, dynamic>;
+    return (result['toolkits'] as List).map((entry) => RoomToolkitDescription.fromJson(entry)).toList();
   }
 
   Future<MeshagentDeploymentConfig> getConfig() async {
@@ -3565,7 +3570,24 @@ class Meshagent {
     final encodedProjectId = Uri.encodeComponent(projectId);
     final encodedServiceId = Uri.encodeComponent(serviceId);
     final encodedRoomName = Uri.encodeComponent(roomName);
-    final uri = Uri.parse('$baseUrl/accounts/projects/$encodedProjectId/rooms/$encodedRoomName/services/$encodedServiceId');
+    return _getRoomService(Uri.parse('$baseUrl/accounts/projects/$encodedProjectId/rooms/$encodedRoomName/services/$encodedServiceId'));
+  }
+
+  Future<ServiceSpec> getRoomServiceByName({required String projectId, required String serviceName, required String roomName}) {
+    final path = [
+      'accounts',
+      'projects',
+      projectId,
+      'rooms',
+      roomName,
+      'services',
+      'by-name',
+      serviceName,
+    ].map(Uri.encodeComponent).join('/');
+    return _getRoomService(Uri.parse('$baseUrl/$path'));
+  }
+
+  Future<ServiceSpec> _getRoomService(Uri uri) async {
     final response = await httpClient.get(uri);
 
     if (response.statusCode >= 400) {
@@ -6069,11 +6091,11 @@ class Meshagent {
     }
   }
 
-  Future<AgentConnectionInfo> connectAgent({required String projectId, required String agentName}) async {
+  Future<AgentConnectionInfo> connectAgent({required String projectId, required String agentName, String? email}) async {
     final encodedProjectId = Uri.encodeComponent(projectId);
     final encodedAgentName = Uri.encodeComponent(agentName);
     final uri = Uri.parse('$baseUrl/accounts/projects/$encodedProjectId/agents/$encodedAgentName/connect');
-    final response = await httpClient.post(uri, body: jsonEncode({}));
+    final response = await httpClient.post(uri, body: jsonEncode({'email': ?email}));
 
     if (response.statusCode >= 400) {
       if (response.statusCode == 404) {
@@ -6122,11 +6144,11 @@ class Meshagent {
   /// POST /accounts/projects/{project_id}/rooms/{room_name}/connect
   /// Body: {}
   /// Returns { "jwt", "room_name", "project_id", "room_url" } on success.
-  Future<RoomConnectionInfo> connectRoom({required String projectId, required String roomName, String? client}) async {
+  Future<RoomConnectionInfo> connectRoom({required String projectId, required String roomName, String? client, String? email}) async {
     final encodedProjectId = Uri.encodeComponent(projectId);
     final encodedRoomName = Uri.encodeComponent(roomName);
     final uri = Uri.parse('$baseUrl/accounts/projects/$encodedProjectId/rooms/$encodedRoomName/connect');
-    final response = await httpClient.post(uri, body: jsonEncode({"client": client}));
+    final response = await httpClient.post(uri, body: jsonEncode({'client': client, 'email': ?email}));
 
     if (response.statusCode >= 400) {
       final parsed = _parseErrorResponseBody(response.body);
@@ -7489,5 +7511,434 @@ class SecretProxyAccessGrantsPage {
           .toList(),
       continuationToken: json['continuation_token'] as String?,
     );
+  }
+}
+
+/// REST resources bound to one room.
+class RoomRestClient {
+  RoomRestClient._(this._api, this.name, this.projectId, this._participantToken, this._participantTokenProvider) {
+    if ((name == null) != (projectId == null)) {
+      throw ArgumentError('Provide both a project ID and a room name, or omit both');
+    }
+    if (name != null) {
+      _restComponent(name!);
+      _restComponent(projectId!);
+    }
+  }
+
+  final Meshagent _api;
+  final String? name;
+  final String? projectId;
+  final String? _participantToken;
+  final AccessTokenProvider? _participantTokenProvider;
+  (String, Future<(String, int)>)? _connection;
+
+  String get _url {
+    final base = _api.baseUrl.replaceFirst(RegExp(r'/+$'), '');
+    final roomName = name;
+    final project = projectId;
+    return roomName == null || project == null
+        ? '$base/.well-known/meshagent/room'
+        : '$base/projects/${Uri.encodeComponent(project)}/rooms/${Uri.encodeComponent(roomName)}';
+  }
+
+  (String, String) _named() {
+    final roomName = name;
+    final project = projectId;
+    if (roomName == null || project == null) throw StateError('This operation requires a named room on the MeshAgent API');
+    return (project, roomName);
+  }
+
+  late final TargetFilesClient files = _files();
+
+  TargetFilesClient _files() {
+    if (projectId == null) return _api._siteFiles(FilesTargetKind.room);
+    final (project, roomName) = _named();
+    return _api._files.forRoom(projectId: project, roomName: roomName);
+  }
+
+  Future<String?> _configuredToken() async => _participantTokenProvider == null ? _participantToken : _participantTokenProvider.getToken();
+
+  Future<http.StreamedResponse> _sendData(http.BaseRequest request) async {
+    final participant = await _configuredToken();
+    if (participant != null) return _api._httpClient.sendWithToken(request, participant);
+    return projectId == null ? _api._httpClient.sendWithoutToken(request) : _api._httpClient.send(request);
+  }
+
+  late final DatasetsClient datasets = DatasetsClient.http(
+    RoomDataHttpBackend(roomUrl: _url, collection: RoomDataCollection.datasets, send: _sendData),
+  );
+  late final SqliteClient sqlite = SqliteClient.http(
+    RoomDataHttpBackend(roomUrl: _url, collection: RoomDataCollection.sqlite, send: _sendData),
+  );
+
+  Future<Room> get() {
+    final (project, roomName) = _named();
+    return _api.getRoom(projectId: project, name: roomName);
+  }
+
+  Future<RoomRuntimeStatus> status() {
+    final (project, roomName) = _named();
+    return _api.getRoomStatus(projectId: project, name: roomName);
+  }
+
+  Future<void> update({String? name, Map<String, dynamic>? metadata, Map<String, String>? annotations, bool? enabled}) async {
+    final (project, roomName) = _named();
+    await _api.updateRoom(
+      projectId: project,
+      roomId: (await get()).id,
+      name: name ?? roomName,
+      metadata: metadata,
+      annotations: annotations,
+      enabled: enabled,
+    );
+  }
+
+  Future<void> delete() async {
+    final (project, _) = _named();
+    await _api.deleteRoom(projectId: project, roomId: (await get()).id);
+  }
+
+  Future<RoomConnectionInfo> connect({String? client, String? email}) {
+    final (project, roomName) = _named();
+    return _api.connectRoom(projectId: project, roomName: roomName, client: client, email: email);
+  }
+
+  Future<List<RoomLifecycleEvent>> listEvents({int limit = 100}) {
+    final (project, roomName) = _named();
+    return _api.listRoomEvents(projectId: project, name: roomName, limit: limit);
+  }
+
+  Future<List<RoomSession>> listSessions({int limit = 25}) {
+    final (project, roomName) = _named();
+    return _api.listRecentRoomSessions(project, roomName, limit: limit);
+  }
+
+  Future<List<RoomIapSession>> listIapSessions() {
+    final (project, roomName) = _named();
+    return _api.listRoomIapSessions(project, roomName);
+  }
+
+  Future<void> revokeIapSession(String sessionId) {
+    final (project, roomName) = _named();
+    return _api.revokeRoomIapSession(project, roomName, sessionId);
+  }
+
+  Future<List<Mailbox>> listMailboxes({int count = 100, int offset = 0, String? filter}) {
+    final (project, resourceName) = _named();
+    return _api.listRoomMailboxes(projectId: project, roomName: resourceName, count: count, offset: offset, filter: filter);
+  }
+
+  Future<MailboxesPage> listMailboxesPage({int count = 100, int offset = 0, String? filter}) {
+    final (project, resourceName) = _named();
+    return _api.listRoomMailboxesPage(projectId: project, roomName: resourceName, count: count, offset: offset, filter: filter);
+  }
+
+  Future<List<Route>> listRoutes({int count = 100, int offset = 0, String? filter}) {
+    final (project, resourceName) = _named();
+    return _api.listRoomRoutes(projectId: project, roomName: resourceName, count: count, offset: offset, filter: filter);
+  }
+
+  Future<RoutesPage> listRoutesPage({int count = 100, int offset = 0, String? filter}) {
+    final (project, resourceName) = _named();
+    return _api.listRoomRoutesPage(projectId: project, roomName: resourceName, count: count, offset: offset, filter: filter);
+  }
+
+  Future<List<Feed>> listFeeds({int count = 100, int offset = 0, String? filter}) {
+    final (project, resourceName) = _named();
+    return _api.listRoomFeeds(projectId: project, roomName: resourceName, count: count, offset: offset, filter: filter);
+  }
+
+  Future<FeedsPage> listFeedsPage({int count = 100, int offset = 0, String? filter}) {
+    final (project, resourceName) = _named();
+    return _api.listRoomFeedsPage(projectId: project, roomName: resourceName, count: count, offset: offset, filter: filter);
+  }
+
+  Future<String> createService({required ServiceSpec service}) {
+    final (project, resourceName) = _named();
+    return _api.createRoomService(projectId: project, service: service, roomName: resourceName);
+  }
+
+  Future<void> updateService({required String serviceId, required ServiceSpec service}) {
+    final (project, resourceName) = _named();
+    return _api.updateRoomService(projectId: project, serviceId: serviceId, service: service, roomName: resourceName);
+  }
+
+  Future<void> deleteService({required String serviceId}) {
+    final (project, resourceName) = _named();
+    return _api.deleteRoomService(projectId: project, serviceId: serviceId, roomName: resourceName);
+  }
+
+  Future<ServiceSpec> getService({required String serviceId}) {
+    final (project, resourceName) = _named();
+    return _api.getRoomService(projectId: project, serviceId: serviceId, roomName: resourceName);
+  }
+
+  Future<ServiceSpec> getServiceByName({required String serviceName}) {
+    final (project, resourceName) = _named();
+    return _api.getRoomServiceByName(projectId: project, roomName: resourceName, serviceName: serviceName);
+  }
+
+  Future<ServiceSpec> createServiceFromTemplate({required String template, required Map<String, String> values}) {
+    final (project, resourceName) = _named();
+    return _api.createRoomServiceFromTemplate(projectId: project, roomName: resourceName, template: template, values: values);
+  }
+
+  Future<ServiceSpec> updateServiceFromTemplate({
+    required String serviceId,
+    required String template,
+    required Map<String, String> values,
+  }) {
+    final (project, resourceName) = _named();
+    return _api.updateRoomServiceFromTemplate(
+      projectId: project,
+      roomName: resourceName,
+      serviceId: serviceId,
+      template: template,
+      values: values,
+    );
+  }
+
+  Future<List<ServiceSpec>> listServices() {
+    final (project, resourceName) = _named();
+    return _api.listRoomServices(projectId: project, roomName: resourceName);
+  }
+
+  Future<MeshagentServicesPage> listServicesPage({int count = 100, int offset = 0}) {
+    final (project, resourceName) = _named();
+    return _api.listRoomServicesPage(projectId: project, roomName: resourceName, count: count, offset: offset);
+  }
+
+  Future<List<Map<String, dynamic>>> listServiceTelemetry({required String serviceId, required ServiceTelemetrySignal signal}) {
+    final (project, resourceName) = _named();
+    return _api.listServiceTelemetry(projectId: project, serviceId: serviceId, signal: signal, roomName: resourceName);
+  }
+
+  Future<List<StorageConnection>> listStorageConnections() {
+    final (project, resourceName) = _named();
+    return _api.listRoomStorageConnections(projectId: project, roomName: resourceName);
+  }
+
+  Future<StorageConnection> createStorageConnection({
+    required String name,
+    required StorageConnectionConfig config,
+    StorageConnectionCredentials? credentials,
+  }) {
+    final (project, resourceName) = _named();
+    return _api.createRoomStorageConnection(
+      projectId: project,
+      roomName: resourceName,
+      name: name,
+      config: config,
+      credentials: credentials,
+    );
+  }
+
+  Future<StorageConnection> updateStorageConnection({
+    required String connectionId,
+    required String name,
+    required StorageConnectionConfig config,
+    StorageConnectionCredentials? credentials,
+  }) {
+    final (project, resourceName) = _named();
+    return _api.updateRoomStorageConnection(
+      projectId: project,
+      roomName: resourceName,
+      connectionId: connectionId,
+      name: name,
+      config: config,
+      credentials: credentials,
+    );
+  }
+
+  Future<void> deleteStorageConnection({required String connectionId}) {
+    final (project, resourceName) = _named();
+    return _api.deleteRoomStorageConnection(projectId: project, roomName: resourceName, connectionId: connectionId);
+  }
+
+  Future<List<StorageVolume>> listVolumes() {
+    final (project, resourceName) = _named();
+    return _api.listRoomVolumes(projectId: project, roomName: resourceName);
+  }
+
+  Future<StorageVolume> createVolume({
+    required String name,
+    String description = '',
+    Map<String, dynamic>? metadata,
+    String storageClass = 'standard',
+    int? maxSizeMb,
+    Map<String, String>? annotations,
+  }) {
+    final (project, resourceName) = _named();
+    return _api.createRoomVolume(
+      projectId: project,
+      roomName: resourceName,
+      name: name,
+      description: description,
+      metadata: metadata,
+      storageClass: storageClass,
+      maxSizeMb: maxSizeMb,
+      annotations: annotations,
+    );
+  }
+
+  Future<StorageVolume> deleteVolume({required String volumeId}) {
+    final (project, resourceName) = _named();
+    return _api.deleteRoomVolume(projectId: project, roomName: resourceName, volumeId: volumeId);
+  }
+
+  Future<StorageVolume> expandVolume({required String volumeId, required int maxSizeMb}) {
+    final (project, resourceName) = _named();
+    return _api.expandRoomVolume(projectId: project, roomName: resourceName, volumeId: volumeId, maxSizeMb: maxSizeMb);
+  }
+
+  Future<String> createScheduledTask({required ScheduledTaskSpec spec}) {
+    final (project, resourceName) = _named();
+    return _api.createScheduledTask(projectId: project, roomName: resourceName, spec: spec);
+  }
+
+  Future<String?> _participantCredential() async {
+    final configured = await _configuredToken();
+    if (configured != null || projectId == null) return configured;
+    final accountToken = await _api._httpClient.tokenProvider.getToken();
+    final current = _connection;
+    if (current != null && current.$1 == accountToken) {
+      final (token, expiry) = await current.$2;
+      if (expiry > DateTime.now().millisecondsSinceEpoch + 15000) return token;
+    }
+    if (identical(_connection, current) || _connection?.$1 != accountToken) {
+      _connection = (accountToken, _connectToken());
+    }
+    final pending = _connection!;
+    try {
+      return (await pending.$2).$1;
+    } catch (_) {
+      if (identical(_connection, pending)) _connection = null;
+      rethrow;
+    }
+  }
+
+  Future<(String, int)> _connectToken() async {
+    final token = (await connect()).jwt;
+    var expiry = 0;
+    final segments = token.split('.');
+    if (segments.length == 3) {
+      try {
+        final claims = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(segments[1]))));
+        if (claims is Map && claims['exp'] is num) expiry = (claims['exp'] as num).toInt() * 1000;
+      } on FormatException {
+        // An unreadable expiration prevents caching, but does not prevent sending the credential.
+      }
+    }
+    return (token, expiry);
+  }
+
+  Future<String?> _toolkitCredential() async =>
+      await _configuredToken() ?? (projectId == null ? null : await _api._httpClient.tokenProvider.getToken());
+
+  Future<List<RoomToolkitDescription>> listToolkits() async => _api._listToolkits(Uri.parse('$_url/toolkits'), await _toolkitCredential());
+
+  RoomToolkitRestClient toolkit(String name) => RoomToolkitRestClient._(this, name);
+
+  RoomQueueRestClient queue(String name) => RoomQueueRestClient._(this, name);
+}
+
+String _restComponent(String value) {
+  if (value.isEmpty || value == '.' || value == '..') throw ArgumentError('A valid resource name is required');
+  return Uri.encodeComponent(value);
+}
+
+enum RoomToolkitTransport { sse, websocket }
+
+class RoomToolkitRestClient {
+  RoomToolkitRestClient._(this._room, this.name);
+
+  final RoomRestClient _room;
+  final String name;
+
+  Future<ToolCallOutput> invoke(String tool, ToolInput input, {RoomToolkitTransport? transport, bool? websocket}) async {
+    final uri = Uri.parse('${_room._url}/toolkits/${_restComponent(name)}/tools/${_restComponent(tool)}');
+    return _room._api._invokeToolkit(
+      uri,
+      await _room._toolkitCredential(),
+      input,
+      websocket: transport == null ? websocket : transport == RoomToolkitTransport.websocket,
+    );
+  }
+}
+
+class RoomQueueRestClient {
+  RoomQueueRestClient._(this._room, this.name);
+
+  final RoomRestClient _room;
+  final String name;
+
+  Future<void> send(Map<String, dynamic> message) async {
+    final request = http.Request('POST', Uri.parse('${_room._url}/queues/${_restComponent(name)}'))
+      ..followRedirects = false
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode(message);
+    final response = await http.Response.fromStream(await _room._api._sendToolkit(request, await _room._participantCredential()));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw MeshagentException.fromResponse('Queue message failed.', response);
+    }
+  }
+}
+
+class ManagedAgentRestClient {
+  ManagedAgentRestClient._(this._api, this.name, this.projectId) {
+    if ((name == null) != (projectId == null) || name == '' || projectId == '') {
+      throw ArgumentError('Provide both a project ID and an agent name, or omit both');
+    }
+  }
+
+  final Meshagent _api;
+  final String? name;
+  final String? projectId;
+
+  (String, String) _named() {
+    final agentName = name;
+    final project = projectId;
+    if (agentName == null || project == null) throw StateError('This operation requires a named agent on the MeshAgent API');
+    return (project, agentName);
+  }
+
+  late final TargetFilesClient files = projectId == null
+      ? _api._siteFiles(FilesTargetKind.agent)
+      : _api._files.forAgent(projectId: projectId!, agentName: name!);
+
+  Future<ManagedAgent> get() {
+    final (project, agentName) = _named();
+    return _api.getAgent(projectId: project, name: agentName);
+  }
+
+  Future<void> update({required Map<String, dynamic> configuration}) async {
+    final (project, _) = _named();
+    await _api.updateAgent(projectId: project, agentId: (await get()).id, configuration: configuration);
+  }
+
+  Future<void> delete() async {
+    final (project, _) = _named();
+    await _api.deleteAgent(projectId: project, agentId: (await get()).id);
+  }
+
+  Future<AgentConnectionInfo> connect({String? email}) {
+    final (project, agentName) = _named();
+    return _api.connectAgent(projectId: project, agentName: agentName, email: email);
+  }
+
+  Future<List<Route>> listRoutes({int count = 100, int offset = 0, String? filter}) {
+    final (project, resourceName) = _named();
+    return _api.listAgentRoutes(projectId: project, agentName: resourceName, count: count, offset: offset, filter: filter);
+  }
+
+  Future<RoutesPage> listRoutesPage({int count = 100, int offset = 0, String? filter}) {
+    final (project, resourceName) = _named();
+    return _api.listAgentRoutesPage(projectId: project, agentName: resourceName, count: count, offset: offset, filter: filter);
+  }
+
+  Future<List<RoomSession>> listSessions({int limit = 25}) {
+    final (project, agentName) = _named();
+    return _api.listRecentSingleAgentSessions(project, agentName, limit: limit);
   }
 }

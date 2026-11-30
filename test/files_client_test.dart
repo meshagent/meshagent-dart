@@ -31,7 +31,7 @@ void main() {
         return http.Response('{"actions":["read","write"],"recursive_actions":["read"]}', 200);
       }),
     );
-    final permissions = await api.files.forRoom(projectId: 'p', roomName: 'r').permissions('a +%');
+    final permissions = await api.room(projectId: 'p', name: 'r').files.permissions('a +%');
     expect(permissions.actions, {FileAction.read, FileAction.write});
     expect(permissions.recursiveActions, {FileAction.read});
     api.close();
@@ -54,8 +54,8 @@ void main() {
         return http.Response('', 200, headers: {'content-length': '4', 'x-meshagent-is-folder': 'true', 'etag': 'v1'});
       }),
     );
-    final room = api.files.forRoom(projectId: 'p +%', roomName: 'same');
-    final agent = api.files.forAgent(projectId: 'p +%', agentName: 'same');
+    final room = api.room(projectId: 'p +%', name: 'same').files;
+    final agent = api.agent(projectId: 'p +%', name: 'same').files;
     await Future.wait([room.stat('résumé +%/a#?.bin'), agent.stat('a')]);
     expect(discoveries, 1);
     expect(requests.first.url.pathSegments, ['base', 'p +%', 'rooms', 'same', 'résumé +%', 'a#?.bin']);
@@ -91,7 +91,7 @@ void main() {
         );
       }),
     );
-    final target = api.files.forRoom(projectId: 'p', roomName: 'r');
+    final target = api.room(projectId: 'p', name: 'r').files;
     final entries = await target.list(path: 'a b').toList();
     expect(entries.map((entry) => entry.name), ['entry1', 'entry2']);
     expect(entries.first.createdAt, DateTime.utc(2026));
@@ -104,7 +104,7 @@ void main() {
         (request) async => request.url.path == '/config' ? config() : http.Response('{"entries":[],"continuation_token":"same"}', 200),
       ),
     );
-    await expectLater(repeated.files.forAgent(projectId: 'p', agentName: 'a').list().drain<void>(), throwsA(isA<MeshagentException>()));
+    await expectLater(repeated.agent(projectId: 'p', name: 'a').files.list().drain<void>(), throwsA(isA<MeshagentException>()));
     repeated.close();
   });
 
@@ -127,8 +127,8 @@ void main() {
         return http.Response('', 204);
       }),
     );
-    final room = api.files.forRoom(projectId: 'p1', roomName: 'room');
-    final agent = api.files.forAgent(projectId: 'p2', agentName: 'agent');
+    final room = api.room(projectId: 'p1', name: 'room').files;
+    final agent = api.agent(projectId: 'p2', name: 'agent').files;
     await agent.upload('binary', [0, 255, 128], overwrite: false, contentType: 'image/png');
     expect(requests.last.bodyBytes, [0, 255, 128]);
     expect(requests.last.headers['content-type'], 'image/png');
@@ -174,7 +174,7 @@ void main() {
       token: '',
       client: MockClient((request) async => request.url.path == '/config' ? config() : http.Response('', status)),
     );
-    final files = api.files.forRoom(projectId: 'p', roomName: 'r');
+    final files = api.room(projectId: 'p', name: 'r').files;
     expect(await files.exists('missing'), isFalse);
     for (final code in [401, 403, 302, 503]) {
       status = code;
@@ -195,7 +195,7 @@ void main() {
         return config(endpoint);
       }),
     );
-    final files = api.files.forAgent(projectId: 'p', agentName: 'a');
+    final files = api.agent(projectId: 'p', name: 'a').files;
     for (final value in [null, 'ftp://files.test', 'https://user:pass@files.test', 'https://files.test?x=y']) {
       endpoint = value;
       await expectLater(files.stat('valid'), throwsA(isA<MeshagentException>()));
@@ -260,7 +260,7 @@ void main() {
         return http.StreamedResponse(const Stream.empty(), 204);
       }),
     );
-    final upload = api.files.forRoom(projectId: 'p', roomName: 'r').uploadStream('a', data(), abortTrigger: abort.future);
+    final upload = api.room(projectId: 'p', name: 'r').files.uploadStream('a', data(), abortTrigger: abort.future);
     await firstRead.future.timeout(const Duration(seconds: 2));
     release.complete();
     await upload;
@@ -286,7 +286,7 @@ void main() {
         return http.StreamedResponse(body.stream, 200);
       }),
     );
-    await expectLater(api.files.forAgent(projectId: 'p', agentName: 'a').listPage(), throwsA(isA<MeshagentException>()));
+    await expectLater(api.agent(projectId: 'p', name: 'a').files.listPage(), throwsA(isA<MeshagentException>()));
     expect(cancelled, isTrue);
     api.close();
   });

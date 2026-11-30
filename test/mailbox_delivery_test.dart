@@ -6,6 +6,42 @@ import 'package:meshagent/meshagent.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('mailbox sends with the configured credential and parses the submission', () async {
+    final client = MockClient((request) async {
+      expect(request.method, 'POST');
+      expect(request.url.path, '/accounts/projects/project-1/mailboxes/alerts%2Breport%40example.test/send');
+      expect(request.headers['authorization'], 'Bearer token');
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      expect(body['personalizations'], [
+        {
+          'to': [
+            {'email': 'recipient@example.test'},
+          ],
+        },
+      ]);
+      expect(body['content'], [
+        {'type': 'text/plain', 'value': 'Ready'},
+      ]);
+      return http.Response('{"submission_id":"submission","messages":[{"message_id":"message","accepted_recipients":1}]}', 202);
+    });
+    final meshagent = Meshagent(baseUrl: 'http://example.test', token: 'token', client: client);
+    addTearDown(meshagent.close);
+
+    final receipt = await meshagent
+        .mailbox(address: 'alerts+report@example.test', projectId: 'project-1')
+        .send(
+          const MailSendRequest(
+            personalizations: [
+              MailPersonalization(to: [MailAddress(email: 'recipient@example.test')]),
+            ],
+            content: [MailContent.text('Ready')],
+          ),
+        );
+
+    expect(receipt.submissionId, 'submission');
+    expect(receipt.messages.single.acceptedRecipients, 1);
+  });
+
   test('listMailboxDeliveries sends mailbox-only filters and parses status', () async {
     late Uri requestedUri;
     final client = MockClient((request) async {
@@ -32,9 +68,8 @@ void main() {
     });
     final meshagent = Meshagent(baseUrl: 'http://example.test', token: 'token', client: client);
 
-    final page = await meshagent.listMailboxDeliveries(
-      projectId: 'project-1',
-      address: 'alerts@example.test',
+    final mailbox = meshagent.mailbox(projectId: 'project-1', address: 'alerts@example.test');
+    final page = await mailbox.listDeliveries(
       count: 25,
       offset: 50,
       status: 'delivered',
@@ -88,11 +123,8 @@ void main() {
     });
     final meshagent = Meshagent(baseUrl: 'http://example.test', token: 'token', client: client);
 
-    final page = await meshagent.listMailboxDeliveryEvents(
-      projectId: 'project-1',
-      address: 'alerts@example.test',
-      deliveryId: 'delivery-1',
-    );
+    final mailbox = meshagent.mailbox(projectId: 'project-1', address: 'alerts@example.test');
+    final page = await mailbox.listDeliveryEvents('delivery-1');
 
     expect(page.total, 2);
     expect(page.events.map((event) => event.eventType), ['accepted', 'delivered']);

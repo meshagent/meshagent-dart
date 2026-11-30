@@ -21,16 +21,20 @@ Stream<Message> toolkitSse(Stream<List<int>> source) async* {
   }
 }
 
-Stream<Message> toolkitWebSocket(Uri url, String token, ToolInput input) async* {
+Stream<Message> toolkitWebSocket(Uri url, String? token, ToolInput input) async* {
   final socket = WebSocketChannel.connect(
     url.replace(scheme: url.scheme == 'https' ? 'wss' : 'ws'),
-    protocols: ['meshagent.toolkit.v1', 'meshagent-room.$token'],
+    protocols: ['meshagent.toolkit.v1', if (token != null) 'meshagent-room.$token'],
   );
   StreamSubscription<Content>? sender;
   final receive = StreamController<Message>();
   StreamSubscription<dynamic>? receiver;
   try {
-    await socket.ready;
+    try {
+      await socket.ready;
+    } on WebSocketChannelException {
+      throw MeshagentException('Toolkit WebSocket connection failed', statusCode: 502, errorCode: 'transport_error');
+    }
     receiver = socket.stream.listen(
       (message) {
         if (message is! List<int>) {

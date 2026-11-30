@@ -119,15 +119,32 @@ class ProjectMailboxesClient {
   final Meshagent _api;
   final String _projectId;
 
-  MailboxClient mailbox(String address) => MailboxClient._(_api, _projectId, address);
+  MailboxClient mailbox(String address) => _api.mailbox(address: address, projectId: _projectId);
 }
 
 class MailboxClient {
-  MailboxClient._(this._api, this._projectId, this._address);
+  MailboxClient(this._api, {required String projectId, required String address}) : _projectId = projectId, _address = address;
 
   final Meshagent _api;
   final String _projectId;
   final String _address;
 
   Future<MailSubmission> send(MailSendRequest request) => _api.sendFromMailbox(projectId: _projectId, address: _address, request: request);
+
+  Future<MailboxDeliveriesPage> listDeliveries({int count = 100, int offset = 0, String? status, String? recipient, String? messageId}) =>
+      _api.listMailboxDeliveries(
+        projectId: _projectId,
+        address: _address,
+        count: count,
+        offset: offset,
+        status: status,
+        recipient: recipient,
+        messageId: messageId,
+      );
+
+  Future<MailboxDelivery> getDelivery(String deliveryId) =>
+      _api.getMailboxDelivery(projectId: _projectId, address: _address, deliveryId: deliveryId);
+
+  Future<MailboxDeliveryEventsPage> listDeliveryEvents(String deliveryId, {int count = 100, int offset = 0}) =>
+      _api.listMailboxDeliveryEvents(projectId: _projectId, address: _address, deliveryId: deliveryId, count: count, offset: offset);
 }
