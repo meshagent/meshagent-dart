@@ -20,6 +20,36 @@ class SimpleAccessTokenProvider implements AccessTokenProvider {
   Future<String> getToken() async => token;
 }
 
+/// Uses the initial authorization once, then reauthorizes every reconnect.
+/// The issuer must use a live account/session or another authorized credential.
+class RoomConnectionTokenProvider implements AccessTokenProvider {
+  RoomConnectionTokenProvider({required RoomConnectionInfo initialConnection, required this.authorization})
+    : _initialConnection = initialConnection,
+      _projectId = initialConnection.projectId,
+      _roomName = initialConnection.roomName,
+      _roomUrl = initialConnection.roomUrl;
+
+  RoomConnectionInfo? _initialConnection;
+  final String _projectId;
+  final String _roomName;
+  final Uri _roomUrl;
+  final Future<RoomConnectionInfo> Function() authorization;
+
+  @override
+  Future<String> getToken() async {
+    final initial = _initialConnection;
+    _initialConnection = null;
+    final connection = initial ?? await authorization();
+    if (connection.projectId != _projectId || connection.roomName != _roomName || connection.roomUrl != _roomUrl) {
+      throw MeshagentException('Room authorization target changed; create a new room connection.', statusCode: 400);
+    }
+    if (connection.jwt.trim().isEmpty) {
+      throw MeshagentException('Room authorization returned an empty token.', statusCode: 401);
+    }
+    return connection.jwt;
+  }
+}
+
 class _TokenProviderClient extends http.BaseClient {
   _TokenProviderClient(this._inner, this.tokenProvider);
 
@@ -6183,6 +6213,9 @@ class Meshagent {
       throw MeshagentException(
         'Failed to connect room. '
         'Status code: ${response.statusCode}, body: ${response.body}',
+        statusCode: response.statusCode,
+        errorCode: parsed.code,
+        errorMessage: parsed.message,
       );
     }
 
