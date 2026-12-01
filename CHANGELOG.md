@@ -1,3 +1,12 @@
+## [0.59.0]
+
+- Added room- and managed-agent-scoped REST clients for files, datasets, SQLite, services, routes, feeds, storage, sessions, scheduled tasks, queues, and toolkits.
+- Added mailbox sending, delivery inspection, delivery events, and typed email request models.
+- Added typed toolkit invocation over SSE and WebSockets, including streamed input and output.
+- Added HTTP room-data support for dataset and SQLite operations with Arrow IPC streaming and multipart transfers.
+- Added site-scoped file targets, service telemetry retrieval, scheduled-script diagnostics, and connection client metadata.
+- Removed unscoped top-level file access. Use the `files` property on a room or managed-agent client.
+
 ## [0.58.2]
 - Updated Dart `listVersions` to transparently fetch paginated dataset histories while preserving oldest-to-newest results and compatibility with older servers.
 
