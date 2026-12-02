@@ -1,3 +1,6 @@
+## [0.59.5]
+- Stability
+
 ## [0.59.4]
 - Added reconnect-time room authorization through `RoomConnectionTokenProvider`, with target validation and support for renewed participant tokens.
 - Added participant-token expiry controls and OAuth client service-account bindings.
