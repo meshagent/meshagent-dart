@@ -1,3 +1,14 @@
+## [0.59.4]
+- Added reconnect-time room authorization through `RoomConnectionTokenProvider`, with target validation and support for renewed participant tokens.
+- Added participant-token expiry controls and OAuth client service-account bindings.
+- Added per-turn MCP connector preparation and short-lived secret-proxy capability support, reducing exposure of long-lived proxy credentials.
+- Added bounded Arrow IPC decoding budgets for values and buffers, including compressed buffers and dictionary deltas.
+- Added bounded, isolate/worker-backed regular-expression searching for room-storage tools.
+- Added YAML key hashing and equality complexity limits with cycle and alias handling.
+- Improved dataset filter literal escaping for strings, dates, JSON values, and structs.
+- Improved webhook authentication by honoring `MESHAGENT_WEBHOOK_SECRET` and validating the transmitted payload bytes.
+- Improved room connection error status propagation and retry classification for unauthorized, forbidden, missing, and locked rooms.
+
 ## [0.59.3]
 - Stability
 
