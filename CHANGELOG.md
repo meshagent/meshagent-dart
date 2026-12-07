@@ -1,3 +1,7 @@
+## [0.60.0]
+- Added optional offer-code support to project creation and a method to redeem signup offers.
+- Added embedded Stripe billing checkout support for subscriptions and credit purchases, including optional card saving.
+
 ## [0.59.10]
 - Stability
 

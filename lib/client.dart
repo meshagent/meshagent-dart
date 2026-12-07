@@ -3694,16 +3694,25 @@ class Meshagent {
   }
 
   /// Corresponds to: POST /accounts/projects
-  /// Body: { "name": "\<name\>" }
+  /// An optional [offerCode] is redeemed when the project is created.
   /// Returns JSON like { "id", "owner_user_id", "name" } on success.
-  Future<Map<String, dynamic>> createProject(String name) async {
+  Future<Map<String, dynamic>> createProject(String name, {String? offerCode}) async {
     final uri = Uri.parse('$baseUrl/accounts/projects');
-    final response = await httpClient.post(uri, body: jsonEncode({'name': name}));
+    final code = offerCode?.trim();
+    final response = await httpClient.post(uri, body: jsonEncode({'name': name, if (code != null && code.isNotEmpty) 'offer_code': code}));
 
     if (response.statusCode >= 400) {
-      throw MeshagentException('Failed to create project. Status code: ${response.statusCode}, body: ${response.body}');
+      throw MeshagentException.fromResponse('Failed to create project.', response);
     }
     return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  Future<void> redeemSignupOffer(String projectId, String code) async {
+    final uri = Uri.parse('$baseUrl/accounts/projects/${Uri.encodeComponent(projectId)}/signup-offer');
+    final response = await httpClient.post(uri, body: jsonEncode({'code': code.trim()}));
+    if (response.statusCode >= 400) {
+      throw MeshagentException.fromResponse('Failed to redeem offer code.', response);
+    }
   }
 
   /// Corresponds to: DELETE /accounts/projects/:project_id
@@ -5218,6 +5227,39 @@ class Meshagent {
       );
     }
     return jsonDecode(response.body)["checkout_url"];
+  }
+
+  /// Creates an embedded Stripe Checkout session when the server supports it.
+  /// [creditCents] selects a credit purchase. Omitting it adds a payment method.
+  /// [saveCard] opts in to saving the card used for a credit purchase.
+  Future<({String? checkoutUrl, String? clientSecret, String? publishableKey})> createBillingCheckout({
+    required String projectId,
+    required String successUrl,
+    required String cancelUrl,
+    int? creditCents,
+    bool saveCard = false,
+  }) async {
+    final endpoint = creditCents == null ? 'subscription' : 'credits';
+    final uri = Uri.parse('$baseUrl/accounts/projects/${Uri.encodeComponent(projectId)}/$endpoint');
+    final response = await httpClient.post(
+      uri,
+      body: jsonEncode({
+        'embedded': true,
+        'success_url': successUrl,
+        'cancel_url': cancelUrl,
+        'quantity': ?creditCents,
+        if (creditCents != null && saveCard) 'save_card': true,
+      }),
+    );
+    if (response.statusCode >= 400) {
+      throw MeshagentException.fromResponse('Failed to start checkout.', response);
+    }
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    return (
+      checkoutUrl: data['checkout_url'] as String?,
+      clientSecret: data['client_secret'] as String?,
+      publishableKey: data['publishable_key'] as String?,
+    );
   }
 
   /// Corresponds to: GET /accounts/projects/{project_id}/sessions/{session_id}
