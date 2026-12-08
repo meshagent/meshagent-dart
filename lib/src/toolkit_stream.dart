@@ -2,10 +2,43 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:http/http.dart' as http;
 import 'package:meshagent/meshagent.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 const toolkitContentType = 'application/vnd.meshagent.tool-content';
+
+Future<Content> toolkitHttpResult(http.StreamedResponse response) async {
+  final body = await response.stream.toBytes();
+  if (response.statusCode == 204) return EmptyContent();
+  final mediaType = response.headers['content-type']?.split(';').first.trim().toLowerCase();
+  final filename = RegExp(
+    r"(?:^|;)\s*filename\*=UTF-8''([^;]+)",
+    caseSensitive: false,
+  ).firstMatch(response.headers['content-disposition'] ?? '')?.group(1);
+  if (filename != null && mediaType != null) {
+    return FileContent(name: Uri.decodeComponent(filename), mimeType: mediaType, data: body);
+  }
+  switch (mediaType) {
+    case 'application/json':
+      return JsonContent(json: jsonDecode(utf8.decode(body)) as Map<String, dynamic>);
+    case 'text/plain':
+      return TextContent(text: utf8.decode(body));
+    case 'application/octet-stream':
+      return BinaryContent(data: body);
+    case 'application/linkset+json':
+      final link = jsonDecode(utf8.decode(body))['linkset'][0]['item'][0] as Map<String, dynamic>;
+      return LinkContent(url: link['href'] as String, name: link['title'] as String? ?? '');
+    case 'application/problem+json':
+      final problem = jsonDecode(utf8.decode(body)) as Map<String, dynamic>;
+      return ErrorContent(text: problem['detail'] as String, code: problem['code'] as int?);
+    case toolkitContentType:
+      final frame = unpackMessage(body);
+      return unpackContentParts(frame.header, frame.payload);
+    default:
+      throw const FormatException('Unexpected toolkit HTTP response media type');
+  }
+}
 
 Stream<Message> toolkitSse(Stream<List<int>> source) async* {
   final data = StringBuffer();

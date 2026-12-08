@@ -1889,18 +1889,51 @@ class Meshagent {
     return (jsonDecode(response.body)[signal.name] as List).cast<Map<String, dynamic>>();
   }
 
-  Future<ToolCallOutput> _invokeToolkit(Uri uri, String? participantToken, ToolInput input, {bool? websocket}) async {
-    if (websocket ?? input is ToolStreamInput) return readToolkitResult(toolkitWebSocket(uri, participantToken, input));
+  Future<ToolCallOutput> _invokeToolkit(
+    Uri uri,
+    String? participantToken,
+    ToolInput input, {
+    bool? websocket,
+    bool nativeHttp = false,
+  }) async {
+    if (!nativeHttp && (websocket ?? input is ToolStreamInput)) {
+      return readToolkitResult(toolkitWebSocket(uri, participantToken, input));
+    }
     if (input is! ToolContentInput) throw ArgumentError('Streamed input requires WebSocket');
     final request = http.Request('POST', uri)
       ..followRedirects = false
       ..headers['Content-Type'] = toolkitContentType
-      ..headers['Accept'] = 'text/event-stream'
-      ..bodyBytes = input.content.pack();
+      ..headers['Accept'] = nativeHttp ? '*/*' : 'text/event-stream';
+    final content = input.content;
+    if (!nativeHttp) {
+      request.bodyBytes = content.pack();
+    } else {
+      switch (content) {
+        case JsonContent(:final json):
+          request.headers['Content-Type'] = 'application/json';
+          request.bodyBytes = utf8.encode(jsonEncode(json));
+        case TextContent(:final text):
+          request.headers['Content-Type'] = 'text/plain; charset=utf-8';
+          request.bodyBytes = utf8.encode(text);
+        case FileContent(:final mimeType, :final name, :final data):
+          request.headers['Content-Type'] = mimeType;
+          final filename = Uri.encodeComponent(
+            name,
+          ).replaceAllMapped(RegExp(r"['()*]"), (m) => '%${m[0]!.codeUnitAt(0).toRadixString(16)}');
+          request.headers['Content-Disposition'] = "attachment; filename*=UTF-8''$filename";
+          request.bodyBytes = data;
+        case BinaryContent(:final data, :final headers) when headers.isEmpty:
+          request.headers['Content-Type'] = 'application/octet-stream';
+          request.bodyBytes = data;
+        default:
+          request.bodyBytes = content.pack();
+      }
+    }
     final response = await _sendToolkit(request, participantToken);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw MeshagentException.fromResponse('Room toolkit request failed.', await http.Response.fromStream(response));
     }
+    if (nativeHttp) return ToolContentOutput(await toolkitHttpResult(response));
     if (!(response.headers['content-type'] ?? '').startsWith('text/event-stream')) {
       await response.stream.listen(null).cancel();
       throw MeshagentException('Expected a toolkit SSE response');
@@ -7948,7 +7981,7 @@ String _restComponent(String value) {
   return Uri.encodeComponent(value);
 }
 
-enum RoomToolkitTransport { sse, websocket }
+enum RoomToolkitTransport { sse, websocket, http }
 
 class RoomToolkitRestClient {
   RoomToolkitRestClient._(this._room, this.name);
@@ -7963,6 +7996,7 @@ class RoomToolkitRestClient {
       await _room._toolkitCredential(),
       input,
       websocket: transport == null ? websocket : transport == RoomToolkitTransport.websocket,
+      nativeHttp: transport == RoomToolkitTransport.http,
     );
   }
 }
