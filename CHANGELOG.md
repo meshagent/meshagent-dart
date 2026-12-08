@@ -1,3 +1,7 @@
+## [0.60.2]
+- Added optional room scoping to managed-agent CRUD, listing, connection, route, and session APIs.
+- Added room-agent identifiers and storage-name handling, plus room-aware route backend targets.
+
 ## [0.60.1]
 - Added HTTP as a room toolkit transport, with native handling for JSON, text, files, binary data, links, errors, and empty responses while preserving SSE and WebSocket transports.
 
