@@ -932,12 +932,14 @@ class RouteMetadata {
 
 class RouteBackendTarget {
   final String name;
+  final String? roomName;
 
-  RouteBackendTarget({required this.name});
+  RouteBackendTarget({required this.name, this.roomName});
 
-  factory RouteBackendTarget.fromJson(Map<String, dynamic> json) => RouteBackendTarget(name: json['name'] as String);
+  factory RouteBackendTarget.fromJson(Map<String, dynamic> json) =>
+      RouteBackendTarget(name: json['name'] as String, roomName: json['room_name'] as String?);
 
-  Map<String, dynamic> toJson() => {'name': name};
+  Map<String, dynamic> toJson() => {'name': name, 'room_name': ?roomName};
 }
 
 class RouteBackend {
@@ -2482,16 +2484,16 @@ class Meshagent {
   Future<RoutesPage> listAgentRoutesPage({
     required String projectId,
     required String agentName,
+    String? roomName,
     int count = 100,
     int offset = 0,
     String? filter,
   }) async {
-    final encodedProjectId = Uri.encodeComponent(projectId);
     final encodedAgentName = Uri.encodeComponent(agentName);
 
     final query = <String, String>{'count': '$count', 'offset': '$offset'};
     if (filter != null && filter.trim().isNotEmpty) query['filter'] = filter;
-    final uri = Uri.parse('$baseUrl/accounts/projects/$encodedProjectId/agents/$encodedAgentName/routes').replace(queryParameters: query);
+    final uri = Uri.parse('${_agentsPath(projectId, roomName)}/$encodedAgentName/routes').replace(queryParameters: query);
     final response = await httpClient.get(uri);
 
     if (response.statusCode >= 400) {
@@ -5213,12 +5215,9 @@ class Meshagent {
     return list.whereType<Map<String, dynamic>>().map(RoomSession.fromJson).toList();
   }
 
-  Future<List<RoomSession>> listRecentSingleAgentSessions(String projectId, String agentName, {int limit = 25}) async {
-    final encodedProjectId = Uri.encodeComponent(projectId);
+  Future<List<RoomSession>> listRecentSingleAgentSessions(String projectId, String agentName, {int limit = 25, String? roomName}) async {
     final encodedAgentName = Uri.encodeComponent(agentName);
-    final uri = Uri.parse(
-      '$baseUrl/accounts/projects/$encodedProjectId/agents/$encodedAgentName/sessions',
-    ).replace(queryParameters: {'limit': '$limit'});
+    final uri = Uri.parse('${_agentsPath(projectId, roomName)}/$encodedAgentName/sessions').replace(queryParameters: {'limit': '$limit'});
     final response = await httpClient.get(uri);
 
     if (response.statusCode >= 400) {
@@ -5942,13 +5941,19 @@ class Meshagent {
     }
   }
 
+  String _agentsPath(String projectId, String? roomName) {
+    final project = Uri.encodeComponent(projectId);
+    final room = roomName == null ? '' : '/rooms/${Uri.encodeComponent(roomName)}';
+    return '$baseUrl/accounts/projects/$project$room/agents';
+  }
+
   Future<ManagedAgent> createAgent({
     required String projectId,
     required Map<String, dynamic> configuration,
     bool ifNotExists = false,
+    String? roomName,
   }) async {
-    final encodedProjectId = Uri.encodeComponent(projectId);
-    final uri = Uri.parse('$baseUrl/accounts/projects/$encodedProjectId/agents');
+    final uri = Uri.parse(_agentsPath(projectId, roomName));
     final body = {'configuration': _jsonMapWithoutNulls(configuration), 'if_not_exists': ifNotExists};
     final response = await httpClient.post(uri, body: jsonEncode(body));
 
@@ -5961,10 +5966,9 @@ class Meshagent {
     return ManagedAgent.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
   }
 
-  Future<ManagedAgent> getAgent({required String projectId, required String name}) async {
-    final encodedProjectId = Uri.encodeComponent(projectId);
+  Future<ManagedAgent> getAgent({required String projectId, required String name, String? roomName}) async {
     final encodedAgentName = Uri.encodeComponent(name);
-    final uri = Uri.parse('$baseUrl/accounts/projects/$encodedProjectId/agents/$encodedAgentName');
+    final uri = Uri.parse('${_agentsPath(projectId, roomName)}/$encodedAgentName');
     final response = await httpClient.get(uri);
 
     if (response.statusCode == 404) {
@@ -5987,8 +5991,8 @@ class Meshagent {
     String? filter,
     String? view,
     String? continuationToken,
+    String? roomName,
   }) async {
-    final encodedProjectId = Uri.encodeComponent(projectId);
     final queryParameters = {'page_size': '$pageSize'};
     if (filter != null) {
       queryParameters['filter'] = filter;
@@ -5999,7 +6003,7 @@ class Meshagent {
     if (continuationToken != null) {
       queryParameters['continuation_token'] = continuationToken;
     }
-    final uri = Uri.parse('$baseUrl/accounts/projects/$encodedProjectId/agents').replace(queryParameters: queryParameters);
+    final uri = Uri.parse(_agentsPath(projectId, roomName)).replace(queryParameters: queryParameters);
     final response = await httpClient.get(uri);
 
     if (response.statusCode >= 400) {
@@ -6019,6 +6023,7 @@ class Meshagent {
     String? continuationToken,
     String? filter,
     String? view,
+    String? roomName,
   }) async {
     final page = await listAgentsPage(
       projectId: projectId,
@@ -6026,14 +6031,19 @@ class Meshagent {
       continuationToken: continuationToken,
       filter: filter,
       view: view,
+      roomName: roomName,
     );
     return page.agents;
   }
 
-  Future<void> updateAgent({required String projectId, required String agentId, required Map<String, dynamic> configuration}) async {
-    final encodedProjectId = Uri.encodeComponent(projectId);
+  Future<void> updateAgent({
+    required String projectId,
+    required String agentId,
+    required Map<String, dynamic> configuration,
+    String? roomName,
+  }) async {
     final encodedAgentId = Uri.encodeComponent(agentId);
-    final uri = Uri.parse('$baseUrl/accounts/projects/$encodedProjectId/agents/$encodedAgentId');
+    final uri = Uri.parse('${_agentsPath(projectId, roomName)}/$encodedAgentId');
     final response = await httpClient.put(uri, body: jsonEncode({'configuration': _jsonMapWithoutNulls(configuration)}));
 
     if (response.statusCode >= 400) {
@@ -6041,10 +6051,9 @@ class Meshagent {
     }
   }
 
-  Future<void> deleteAgent({required String projectId, required String agentId}) async {
-    final encodedProjectId = Uri.encodeComponent(projectId);
+  Future<void> deleteAgent({required String projectId, required String agentId, String? roomName}) async {
     final encodedAgentId = Uri.encodeComponent(agentId);
-    final uri = Uri.parse('$baseUrl/accounts/projects/$encodedProjectId/agents/$encodedAgentId');
+    final uri = Uri.parse('${_agentsPath(projectId, roomName)}/$encodedAgentId');
     final response = await httpClient.delete(uri);
 
     if (response.statusCode >= 400) {
@@ -6213,10 +6222,9 @@ class Meshagent {
     }
   }
 
-  Future<AgentConnectionInfo> connectAgent({required String projectId, required String agentName, String? email}) async {
-    final encodedProjectId = Uri.encodeComponent(projectId);
+  Future<AgentConnectionInfo> connectAgent({required String projectId, required String agentName, String? email, String? roomName}) async {
     final encodedAgentName = Uri.encodeComponent(agentName);
-    final uri = Uri.parse('$baseUrl/accounts/projects/$encodedProjectId/agents/$encodedAgentName/connect');
+    final uri = Uri.parse('${_agentsPath(projectId, roomName)}/$encodedAgentName/connect');
     final response = await httpClient.post(uri, body: jsonEncode({'email': ?email}));
 
     if (response.statusCode >= 400) {
@@ -6867,17 +6875,24 @@ class RoomsPage {
 }
 
 class ManagedAgent {
-  const ManagedAgent({required this.name, required this.id, required this.configuration});
+  const ManagedAgent({required this.name, required this.id, required this.configuration, this.roomId});
 
   final String name;
   final String id;
   final Map<String, dynamic> configuration;
+  final String? roomId;
+  String get filesName => roomId == null ? name : '~$id';
 
   static ManagedAgent fromJson(Map<String, dynamic> json) {
-    return ManagedAgent(id: json["id"], name: json["name"], configuration: (json["configuration"] as Map?)?.cast<String, dynamic>() ?? {});
+    return ManagedAgent(
+      id: json["id"],
+      name: json["name"],
+      roomId: json["room_id"] as String?,
+      configuration: (json["configuration"] as Map?)?.cast<String, dynamic>() ?? {},
+    );
   }
 
-  Map<String, dynamic> toJson() => {"name": name, "id": id, "configuration": configuration};
+  Map<String, dynamic> toJson() => {"name": name, "id": id, "configuration": configuration, "room_id": ?roomId};
 }
 
 class AgentsPage {
