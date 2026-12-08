@@ -1,3 +1,6 @@
+## [0.60.1]
+- Added HTTP as a room toolkit transport, with native handling for JSON, text, files, binary data, links, errors, and empty responses while preserving SSE and WebSocket transports.
+
 ## [0.60.0]
 - Added optional offer-code support to project creation and a method to redeem signup offers.
 - Added embedded Stripe billing checkout support for subscriptions and credit purchases, including optional card saving.
