@@ -1,3 +1,6 @@
+## [0.60.3]
+- Stability
+
 ## [0.60.2]
 - Added optional room scoping to managed-agent CRUD, listing, connection, route, and session APIs.
 - Added room-agent identifiers and storage-name handling, plus room-aware route backend targets.
