@@ -8,6 +8,30 @@ import 'package:meshagent/meshagent.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('toolkit native HTTP sends JSON and decodes inline files', () async {
+    final client = MockClient((request) async {
+      expect(request.method, 'POST');
+      expect(request.headers['accept'], '*/*');
+      expect(request.headers['content-type'], 'application/json');
+      expect(jsonDecode(request.body), {'render': true});
+      return http.Response.bytes(
+        [1, 255],
+        200,
+        headers: {'content-type': 'image/png', 'content-disposition': "inline; filename*=UTF-8''r%C3%A9sum%C3%A9.png"},
+      );
+    });
+    final api = Meshagent(baseUrl: 'https://example.test', token: 'oauth-token', client: client);
+    addTearDown(api.close);
+    final output = await api
+        .room(name: 'room', projectId: 'p')
+        .toolkit('helpers')
+        .invoke('render', ToolContentInput(JsonContent(json: {'render': true})), transport: RoomToolkitTransport.http);
+    final file = (output as ToolContentOutput).content as FileContent;
+    expect(file.name, 'résumé.png');
+    expect(file.mimeType, 'image/png');
+    expect(file.data, [1, 255]);
+  });
+
   test('toolkit rejection has the same fields before SSE or WebSocket output', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
