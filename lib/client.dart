@@ -3984,6 +3984,15 @@ class Meshagent {
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
+  /// Invites a member by email and preserves any roles they already hold.
+  Future<void> inviteProjectMember({required String projectId, required String email, Uri? inviteRedirectUrl}) async {
+    final uri = Uri.parse('$baseUrl/accounts/projects/${Uri.encodeComponent(projectId)}/invitations');
+    final response = await httpClient.post(uri, body: jsonEncode({'email': email, 'invite_redirect_url': ?inviteRedirectUrl?.toString()}));
+    if (response.statusCode >= 400) {
+      throw MeshagentException.fromResponse('Failed to invite project member.', response);
+    }
+  }
+
   /// Corresponds to: DELETE /accounts/projects/:project_id/users
   /// Body: { "project_id", "user_id" }
   /// Returns JSON like { "ok": true } on success.
@@ -5231,10 +5240,16 @@ class Meshagent {
     return list.whereType<Map<String, dynamic>>().map(RoomSession.fromJson).toList();
   }
 
-  Future<String> getCreditsCheckoutUrl(String projectId, String successUrl, String cancelUrl, double quantity) async {
+  Future<String> getCreditsCheckoutUrl(
+    String projectId,
+    String successUrl,
+    String cancelUrl,
+    double quantity, {
+    bool saveCard = false,
+  }) async {
     final encodedProjectId = Uri.encodeComponent(projectId);
     final uri = Uri.parse('$baseUrl/accounts/projects/$encodedProjectId/credits');
-    final body = {"quantity": quantity, "success_url": successUrl, "cancel_url": cancelUrl};
+    final body = {"quantity": quantity, "success_url": successUrl, "cancel_url": cancelUrl, if (saveCard) "save_card": true};
     final response = await httpClient.post(uri, body: jsonEncode(body));
 
     if (response.statusCode >= 400) {
