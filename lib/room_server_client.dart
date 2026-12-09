@@ -8229,23 +8229,32 @@ class ToolkitConnectionHeader {
 }
 
 class ToolkitConnection {
-  const ToolkitConnection({required this.baseUrl, this.useProxySecret, this.headers = const []});
+  const ToolkitConnection({required this.baseUrl, this.useProxySecret, this.headers = const []}) : _runAs = false;
+
+  const ToolkitConnection.runAs({required String basePath}) : baseUrl = basePath, useProxySecret = null, headers = const [], _runAs = true;
 
   final String baseUrl;
   final String? useProxySecret;
   final List<ToolkitConnectionHeader> headers;
+  final bool _runAs;
 
-  factory ToolkitConnection.fromJson(Map<String, dynamic> json) => ToolkitConnection(
-    baseUrl: json['base_url'] as String,
-    useProxySecret: json['use_proxy_secret'] as String?,
-    headers: (json['headers'] as List?)?.map((entry) => ToolkitConnectionHeader.fromJson(entry)).toList() ?? [],
-  );
+  String? get basePath => _runAs ? baseUrl : null;
 
-  Map<String, dynamic> toJson() => {
-    'base_url': baseUrl,
-    if (useProxySecret != null) 'use_proxy_secret': useProxySecret,
-    if (headers.isNotEmpty) 'headers': headers.map((header) => header.toJson()).toList(),
-  };
+  factory ToolkitConnection.fromJson(Map<String, dynamic> json) => json['auth'] == 'run_as'
+      ? ToolkitConnection.runAs(basePath: json['base_path'] as String)
+      : ToolkitConnection(
+          baseUrl: json['base_url'] as String,
+          useProxySecret: json['use_proxy_secret'] as String?,
+          headers: (json['headers'] as List?)?.map((entry) => ToolkitConnectionHeader.fromJson(entry)).toList() ?? [],
+        );
+
+  Map<String, dynamic> toJson() => _runAs
+      ? {'auth': 'run_as', 'base_path': baseUrl}
+      : {
+          'base_url': baseUrl,
+          if (useProxySecret != null) 'use_proxy_secret': useProxySecret,
+          if (headers.isNotEmpty) 'headers': headers.map((header) => header.toJson()).toList(),
+        };
 }
 
 class ToolkitServiceSpec {

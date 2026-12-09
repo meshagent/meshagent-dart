@@ -66,6 +66,21 @@ void main() {
     );
   });
 
+  test('toolkit connections round trip external and run_as authentication', () {
+    const paths = {
+      'external': ToolkitConnection(baseUrl: 'https://example.test', useProxySecret: 'crm'),
+      'models': ToolkitConnection.runAs(basePath: '/openai/v1/'),
+    };
+    final service = ToolkitServiceSpec(tools: [], connections: paths);
+    final restored = ToolkitServiceSpec.fromJson(service.toJson());
+    expect(restored.connections['external']?.baseUrl, 'https://example.test');
+    expect(restored.connections['models']?.basePath, '/openai/v1/');
+    expect(restored.toJson()['connections'], {
+      'external': {'base_url': 'https://example.test', 'use_proxy_secret': 'crm'},
+      'models': {'auth': 'run_as', 'base_path': '/openai/v1/'},
+    });
+  });
+
   test('agent routes expose protected files or legacy websockets and reject ports', () {
     final base = <String, dynamic>{
       'metadata': {'name': 'agent.example.test'},
