@@ -7120,7 +7120,7 @@ class TemplateEnvironmentVariable {
 class ServiceRunAs {
   ServiceRunAs({required this.email, List<String>? scopes}) : scopes = UnmodifiableListView(_normalizeScopes(scopes));
 
-  static const List<String> defaultScopes = ['secrets:proxy'];
+  static const List<String> defaultScopes = ['*'];
 
   final String email;
   final List<String> scopes;
@@ -7154,7 +7154,13 @@ class ServiceRunAs {
         throw const FormatException('container.run_as.email is required');
       }
       final rawScopes = json['scopes'];
-      return ServiceRunAs(email: email, scopes: rawScopes == null ? null : (rawScopes as List).map((entry) => entry as String).toList());
+      final scopes = switch (rawScopes) {
+        null => null,
+        '*' => defaultScopes,
+        List<Object?> values => values.cast<String>(),
+        _ => throw const FormatException('container.run_as.scopes must be a list or *'),
+      };
+      return ServiceRunAs(email: email, scopes: scopes);
     }
     throw const FormatException('container.run_as must be an object');
   }
