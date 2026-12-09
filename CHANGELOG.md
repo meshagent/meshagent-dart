@@ -1,3 +1,9 @@
+## [0.61.0]
+- Added `inviteProjectMember` for inviting project members by email with an optional redirect URL.
+- Added an optional `saveCard` parameter to credit checkout requests.
+- Improved chat-thread rendering with agent display names, participant-aware headers, accurate turn-duration summaries, normal completion handling, and improved sub-second duration formatting.
+- Standardized Markdown and code typography, including bundled DM Mono font resolution.
+
 ## [0.60.6]
 - Stability
 
