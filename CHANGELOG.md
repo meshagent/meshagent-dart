@@ -1,3 +1,8 @@
+## [0.61.1]
+- Added wildcard `run_as` scope support, defaulting to all project-permitted scopes while preserving explicit scope restrictions.
+- Added authenticated MeshAgent toolkit connections using `auth: run_as` and `base_path`.
+- Added continuation-token pagination and optional total-count requests for project scheduled-task listings.
+
 ## [0.61.0]
 - Added `inviteProjectMember` for inviting project members by email with an optional redirect URL.
 - Added an optional `saveCard` parameter to credit checkout requests.
