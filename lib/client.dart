@@ -1670,16 +1670,19 @@ class ScheduledTask {
 class ScheduledTasksPage {
   final List<ScheduledTask> tasks;
   final int total;
+  final bool hasTotal;
   final String? continuationToken;
 
-  ScheduledTasksPage({required this.tasks, required this.total, this.continuationToken});
+  ScheduledTasksPage({required this.tasks, required this.total, this.hasTotal = true, this.continuationToken});
 
   factory ScheduledTasksPage.fromJson(Map<String, dynamic> json) {
     final list = json['tasks'] as List<dynamic>? ?? [];
     final tasks = list.whereType<Map>().map((m) => ScheduledTask.fromJson(m.cast<String, dynamic>())).toList();
+    final hasTotal = json.containsKey('total');
     return ScheduledTasksPage(
       tasks: tasks,
-      total: json.containsKey('total') ? _parseInt(json['total']) : tasks.length,
+      total: hasTotal ? _parseInt(json['total']) : tasks.length,
+      hasTotal: hasTotal,
       continuationToken: json['continuation_token'] as String?,
     );
   }
@@ -6524,8 +6527,7 @@ class Meshagent {
     }
   }
 
-  /// GET /accounts/projects/{project_id}/scheduled-tasks?room_id=&task_id=&active=&page_size=&offset=
-  /// Returns { "tasks": [ ... ] }
+  /// Lists scheduled tasks. Project-wide lists use continuation tokens and can opt in to a total count.
   Future<ScheduledTasksPage> listScheduledTasksPage({
     required String projectId,
     String? roomId,
@@ -6535,6 +6537,7 @@ class Meshagent {
     int offset = 0,
     String? continuationToken,
     String? filter,
+    bool includeTotal = false,
   }) async {
     final qp = <String, String>{'page_size': '$pageSize'};
     if (roomId != null) {
@@ -6546,6 +6549,7 @@ class Meshagent {
     if (taskId != null) qp['task_id'] = taskId;
     if (active != null) qp['active'] = active ? 'true' : 'false';
     if (filter != null && filter.trim().isNotEmpty) qp['filter'] = filter;
+    if (roomId == null && includeTotal) qp['include_total'] = 'true';
 
     final encodedProjectId = Uri.encodeComponent(projectId);
     final uri = Uri.parse('$baseUrl/accounts/projects/$encodedProjectId/scheduled-tasks').replace(queryParameters: qp);
