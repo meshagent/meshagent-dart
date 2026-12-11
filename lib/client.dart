@@ -3734,43 +3734,15 @@ class Meshagent {
   /// Corresponds to: POST /accounts/projects
   /// An optional [offerCode] is redeemed when the project is created.
   /// Returns JSON like { "id", "owner_user_id", "name" } on success.
-  Future<Map<String, dynamic>> createProject(String name, {String? offerCode, bool studioOnboarding = false}) async {
+  Future<Map<String, dynamic>> createProject(String name, {String? offerCode}) async {
     final uri = Uri.parse('$baseUrl/accounts/projects');
     final code = offerCode?.trim();
-    final response = await httpClient.post(
-      uri,
-      body: jsonEncode({
-        'name': name,
-        if (code != null && code.isNotEmpty) 'offer_code': code,
-        if (studioOnboarding) 'studio_onboarding': true,
-      }),
-    );
+    final response = await httpClient.post(uri, body: jsonEncode({'name': name, if (code != null && code.isNotEmpty) 'offer_code': code}));
 
     if (response.statusCode >= 400) {
       throw MeshagentException.fromResponse('Failed to create project.', response);
     }
     return jsonDecode(response.body) as Map<String, dynamic>;
-  }
-
-  /// Returns the current user's pending Studio onboarding stage or saved chat path.
-  Future<String?> getStudioOnboarding(String projectId) async {
-    final uri = Uri.parse('$baseUrl/accounts/projects/${Uri.encodeComponent(projectId)}/studio-onboarding');
-    final response = await httpClient.get(uri);
-    if (response.statusCode >= 400) {
-      throw MeshagentException.fromResponse('Failed to get Studio onboarding.', response);
-    }
-    return (jsonDecode(response.body) as Map<String, dynamic>)['state'] as String?;
-  }
-
-  /// Advances the current user's onboarding and returns the saved state.
-  /// Passing null completes onboarding.
-  Future<String?> advanceStudioOnboarding(String projectId, String? state) async {
-    final uri = Uri.parse('$baseUrl/accounts/projects/${Uri.encodeComponent(projectId)}/studio-onboarding');
-    final response = await httpClient.put(uri, body: jsonEncode({'state': state}));
-    if (response.statusCode >= 400) {
-      throw MeshagentException.fromResponse('Failed to save Studio onboarding.', response);
-    }
-    return (jsonDecode(response.body) as Map<String, dynamic>)['state'] as String?;
   }
 
   Future<void> redeemSignupOffer(String projectId, String code) async {
@@ -4120,7 +4092,7 @@ class Meshagent {
     }
 
     if (response.statusCode >= 400) {
-      throw MeshagentException('Failed to get user profile. Status code: ${response.statusCode}, body: ${response.body}');
+      throw MeshagentException.fromResponse('Failed to get user profile.', response);
     }
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
@@ -4158,7 +4130,7 @@ class Meshagent {
     final response = await httpClient.put(uri, body: jsonEncode(body));
 
     if (response.statusCode >= 400) {
-      throw MeshagentException('Failed to update user profile. Status code: ${response.statusCode}, body: ${response.body}');
+      throw MeshagentException.fromResponse('Failed to update user profile.', response);
     }
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
