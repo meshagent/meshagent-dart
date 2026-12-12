@@ -1,3 +1,9 @@
+## [0.61.2]
+- Added configurable fast or high read consistency through `withConsistency`.
+- Added project-creation event streaming and project creation-status retrieval with backward-compatible responses.
+- Added signup-offer redemption that returns applied credit in cents.
+- Added reusable JSON Server-Sent Events parsing for API event streams.
+
 ## [0.61.1]
 - Added wildcard `run_as` scope support, defaulting to all project-permitted scopes while preserving explicit scope restrictions.
 - Added authenticated MeshAgent toolkit connections using `auth: run_as` and `base_path`.
