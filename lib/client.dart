@@ -51,10 +51,12 @@ class RoomConnectionTokenProvider implements AccessTokenProvider {
 }
 
 class _TokenProviderClient extends http.BaseClient {
-  _TokenProviderClient(this._inner, this.tokenProvider);
+  _TokenProviderClient(this._inner, this.tokenProvider, {this.consistency, this.ownsInner = true});
 
   final http.Client _inner;
   final AccessTokenProvider tokenProvider;
+  final MeshagentConsistency? consistency;
+  final bool ownsInner;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async => sendWithToken(request, await tokenProvider.getToken());
@@ -62,6 +64,7 @@ class _TokenProviderClient extends http.BaseClient {
   Future<http.StreamedResponse> sendWithToken(http.BaseRequest request, String token) {
     request.headers['Authorization'] = 'Bearer $token';
     request.headers.putIfAbsent('Accept', () => 'application/json');
+    if (consistency case final preference?) request.headers.putIfAbsent('Consistency', () => preference.name);
 
     if (!request.headers.containsKey('Content-Type')) {
       request.headers['Content-Type'] = 'application/json';
@@ -74,7 +77,7 @@ class _TokenProviderClient extends http.BaseClient {
 
   @override
   void close() {
-    _inner.close();
+    if (ownsInner) _inner.close();
   }
 }
 
@@ -1834,6 +1837,37 @@ class RoomToolkitDescription {
   );
 }
 
+enum MeshagentConsistency { fast, high }
+
+enum ProjectCreationStage {
+  created('created'),
+  queued('queued'),
+  provisioning('provisioning'),
+  verifyingAccess('verifying_access'),
+  ready('ready'),
+  pending('pending');
+
+  const ProjectCreationStage(this.wireName);
+
+  final String wireName;
+
+  static ProjectCreationStage? _parse(Object? value) {
+    for (final stage in values) {
+      if (stage.wireName == value) return stage;
+    }
+    return null;
+  }
+}
+
+class ProjectCreationEvent {
+  const ProjectCreationEvent(this.stage, {this.project});
+
+  final ProjectCreationStage stage;
+
+  /// The project record from the [ProjectCreationStage.created] event.
+  final Map<String, dynamic>? project;
+}
+
 /// A client to interact with the accounts routes.
 class Meshagent {
   /// Creates an instance of [Meshagent].
@@ -1842,6 +1876,16 @@ class Meshagent {
   /// [token] is your Bearer token for authorization.
   Meshagent({required this.baseUrl, this.token = '', AccessTokenProvider? tokenProvider, http.Client? client})
     : _httpClient = _TokenProviderClient(client ?? http.Client(), tokenProvider ?? SimpleAccessTokenProvider(token));
+
+  Meshagent._(this.baseUrl, this.token, this._httpClient);
+
+  /// Uses the same transport and credentials with a different read consistency.
+  /// The original client owns the transport.
+  Meshagent withConsistency(MeshagentConsistency consistency) => Meshagent._(
+    baseUrl,
+    token,
+    _TokenProviderClient(_httpClient._inner, _httpClient.tokenProvider, consistency: consistency, ownsInner: false),
+  );
 
   factory Meshagent.withTokenProvider({
     required String baseUrl,
@@ -3736,8 +3780,7 @@ class Meshagent {
   /// Returns JSON like { "id", "owner_user_id", "name" } on success.
   Future<Map<String, dynamic>> createProject(String name, {String? offerCode}) async {
     final uri = Uri.parse('$baseUrl/accounts/projects');
-    final code = offerCode?.trim();
-    final response = await httpClient.post(uri, body: jsonEncode({'name': name, if (code != null && code.isNotEmpty) 'offer_code': code}));
+    final response = await httpClient.post(uri, body: _createProjectBody(name, offerCode));
 
     if (response.statusCode >= 400) {
       throw MeshagentException.fromResponse('Failed to create project.', response);
@@ -3745,12 +3788,67 @@ class Meshagent {
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
+  /// Creates a project and reports progress until it is ready or setup remains pending.
+  /// The project record is delivered as soon as it has been created.
+  Stream<ProjectCreationEvent> createProjectEvents(String name, {String? offerCode}) async* {
+    final request = http.Request('POST', Uri.parse('$baseUrl/accounts/projects'))
+      ..headers['Accept'] = 'text/event-stream'
+      ..headers['Content-Type'] = 'application/json'
+      ..body = _createProjectBody(name, offerCode);
+    final response = await httpClient.send(request);
+    if (response.statusCode >= 400) {
+      throw MeshagentException.fromResponse('Failed to create project.', await http.Response.fromStream(response));
+    }
+    final mediaType = response.headers['content-type']?.split(';').first.trim().toLowerCase();
+    if (mediaType != 'text/event-stream') {
+      // Older servers return the existing JSON response to the same POST.
+      final project = jsonDecode(await response.stream.bytesToString()) as Map<String, dynamic>;
+      yield ProjectCreationEvent(ProjectCreationStage.created, project: project);
+      yield ProjectCreationEvent(response.statusCode == 202 ? ProjectCreationStage.pending : ProjectCreationStage.ready);
+      return;
+    }
+    await for (final data in jsonSseEvents(response.stream)) {
+      final stage = ProjectCreationStage._parse(data['stage']);
+      if (stage == null) continue;
+      yield ProjectCreationEvent(stage, project: stage == ProjectCreationStage.created ? data['project'] as Map<String, dynamic> : null);
+      if (stage == ProjectCreationStage.ready || stage == ProjectCreationStage.pending) return;
+    }
+    throw MeshagentException('The project creation stream ended before setup was confirmed.');
+  }
+
+  /// Returns the creator's setup status, or null if the project status is unavailable.
+  Future<ProjectCreationStage?> getProjectCreationStage(String projectId) async {
+    final uri = Uri.parse('$baseUrl/accounts/projects/${Uri.encodeComponent(projectId)}/creation-status');
+    final response = await httpClient.get(uri);
+    if (response.statusCode == 404) return null;
+    if (response.statusCode >= 400) throw MeshagentException.fromResponse('Failed to check project setup.', response);
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    return ProjectCreationStage._parse(data['stage']) ?? (throw const FormatException('Unknown project setup stage'));
+  }
+
+  String _createProjectBody(String name, String? offerCode) {
+    final code = offerCode?.trim();
+    return jsonEncode({'name': name, if (code != null && code.isNotEmpty) 'offer_code': code});
+  }
+
   Future<void> redeemSignupOffer(String projectId, String code) async {
+    await _redeemSignupOffer(projectId, code, includeCredit: false);
+  }
+
+  /// Returns the credits applied, in cents, or null after a 204 response from an older server.
+  Future<int?> redeemSignupOfferWithCredit(String projectId, String code) {
+    return _redeemSignupOffer(projectId, code, includeCredit: true);
+  }
+
+  Future<int?> _redeemSignupOffer(String projectId, String code, {required bool includeCredit}) async {
     final uri = Uri.parse('$baseUrl/accounts/projects/${Uri.encodeComponent(projectId)}/signup-offer');
-    final response = await httpClient.post(uri, body: jsonEncode({'code': code.trim()}));
+    final response = await httpClient.post(uri, body: jsonEncode({'code': code.trim(), if (includeCredit) 'include_credit': true}));
     if (response.statusCode >= 400) {
       throw MeshagentException.fromResponse('Failed to redeem offer code.', response);
     }
+    if (!includeCredit || response.statusCode == 204) return null;
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    return data['credit_cents'] as int;
   }
 
   /// Corresponds to: DELETE /accounts/projects/:project_id

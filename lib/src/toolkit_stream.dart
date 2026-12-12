@@ -40,19 +40,22 @@ Future<Content> toolkitHttpResult(http.StreamedResponse response) async {
   }
 }
 
-Stream<Message> toolkitSse(Stream<List<int>> source) async* {
+Stream<Map<String, dynamic>> jsonSseEvents(Stream<List<int>> source) async* {
   final data = StringBuffer();
   await for (final line in source.transform(utf8.decoder).transform(const LineSplitter())) {
     if (line.startsWith('data:')) {
       data.writeln(line.substring(5).trimLeft());
-      if (data.length > 4 * 1024 * 1024) throw const FormatException('Toolkit SSE event is too large');
+      if (data.length > 4 * 1024 * 1024) throw const FormatException('SSE event is too large');
     } else if (line.isEmpty && data.isNotEmpty) {
       final frame = jsonDecode(data.toString()) as Map<String, dynamic>;
       data.clear();
-      yield Message(frame['content'] as Map<String, dynamic>, base64Decode(frame['data'] as String? ?? ''));
+      yield frame;
     }
   }
 }
+
+Stream<Message> toolkitSse(Stream<List<int>> source) =>
+    jsonSseEvents(source).map((frame) => Message(frame['content'] as Map<String, dynamic>, base64Decode(frame['data'] as String? ?? '')));
 
 Stream<Message> toolkitWebSocket(Uri url, String? token, ToolInput input) async* {
   final socket = WebSocketChannel.connect(
