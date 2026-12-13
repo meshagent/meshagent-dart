@@ -1,3 +1,6 @@
+## [0.61.3]
+- Stability
+
 ## [0.61.2]
 - Added configurable fast or high read consistency through `withConsistency`.
 - Added project-creation event streaming and project creation-status retrieval with backward-compatible responses.
