@@ -1868,6 +1868,25 @@ class ProjectCreationEvent {
   final Map<String, dynamic>? project;
 }
 
+class SignupOfferRedemption {
+  const SignupOfferRedemption({this.creditCents, this.callToActionUrl});
+
+  /// Older servers return no details after a successful redemption.
+  final int? creditCents;
+
+  /// An optional destination for onboarding only. Redeeming never navigates by itself.
+  final Uri? callToActionUrl;
+
+  static Uri? parseCallToActionUrl(String value) {
+    final url = value.trim();
+    if (url.isEmpty || url.length > 2048 || RegExp(r'[\s\\\x00-\x1f\x7f]').hasMatch(url)) return null;
+    final uri = Uri.tryParse(url);
+    if (uri == null || !const {'https', 'http'}.contains(uri.scheme) || uri.host.isEmpty || uri.userInfo.isNotEmpty) return null;
+    if (uri.port < 1 || uri.port > 65535 || RegExp(r'^https?://[^/?#]*@', caseSensitive: false).hasMatch(url)) return null;
+    return uri;
+  }
+}
+
 /// A client to interact with the accounts routes.
 class Meshagent {
   /// Creates an instance of [Meshagent].
@@ -3836,19 +3855,28 @@ class Meshagent {
   }
 
   /// Returns the credits applied, in cents, or null after a 204 response from an older server.
-  Future<int?> redeemSignupOfferWithCredit(String projectId, String code) {
+  Future<int?> redeemSignupOfferWithCredit(String projectId, String code) async {
+    return (await redeemSignupOfferWithDetails(projectId, code)).creditCents;
+  }
+
+  /// Applies the offer once and returns the credit and optional onboarding link.
+  Future<SignupOfferRedemption> redeemSignupOfferWithDetails(String projectId, String code) {
     return _redeemSignupOffer(projectId, code, includeCredit: true);
   }
 
-  Future<int?> _redeemSignupOffer(String projectId, String code, {required bool includeCredit}) async {
+  Future<SignupOfferRedemption> _redeemSignupOffer(String projectId, String code, {required bool includeCredit}) async {
     final uri = Uri.parse('$baseUrl/accounts/projects/${Uri.encodeComponent(projectId)}/signup-offer');
     final response = await httpClient.post(uri, body: jsonEncode({'code': code.trim(), if (includeCredit) 'include_credit': true}));
     if (response.statusCode >= 400) {
       throw MeshagentException.fromResponse('Failed to redeem offer code.', response);
     }
-    if (!includeCredit || response.statusCode == 204) return null;
+    if (!includeCredit || response.statusCode == 204) return const SignupOfferRedemption();
     final data = jsonDecode(response.body) as Map<String, dynamic>;
-    return data['credit_cents'] as int;
+    final url = data['call_to_action_url'];
+    return SignupOfferRedemption(
+      creditCents: data['credit_cents'] as int,
+      callToActionUrl: url is String ? SignupOfferRedemption.parseCallToActionUrl(url) : null,
+    );
   }
 
   /// Corresponds to: DELETE /accounts/projects/:project_id
