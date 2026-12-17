@@ -1,3 +1,7 @@
+## [0.62.0]
+- Added `roomPoolManager` and `networkAdmin` project roles to the Dart SDK constants, enum, role lists, labels, and relation parsing.
+- Added an `onSubmitted` callback to multi-select autocomplete and subject-selection widgets, allowing consumers to submit after keyboard selection or typed-value validation.
+
 ## [0.61.5]
 - Added detailed signup-offer redemption results containing applied credits and validated optional call-to-action URLs while preserving the existing redemption API.
 - Enhanced shared subject-selection widgets with project-user search, multi-email invitations, asynchronous resolution, and improved focus and selection handling.
