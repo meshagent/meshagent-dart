@@ -50,7 +50,9 @@ void main() {
     expect(member.metadata, {'active': true});
     expect(member.annotations, {'department': 'research'});
     expect(ProjectMember.fromJson(member.toJson()).annotations, member.annotations);
-    expect(ProjectRoles.all, contains('user_profile_editor'));
+    expect(ProjectRoles.all, containsAll(['user_profile_editor', 'room_pool_manager', 'network_admin']));
+    expect(ProjectRole.fromRelation('room_pool_manager'), ProjectRole.roomPoolManager);
+    expect(ProjectRole.fromRelation('network_admin'), ProjectRole.networkAdmin);
     expect(ProjectRole.fromRelation('user_profile_editor'), ProjectRole.userProfileEditor);
   });
 

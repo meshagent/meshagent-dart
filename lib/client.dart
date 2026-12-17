@@ -148,6 +148,8 @@ abstract final class ProjectRoles {
   static const roomCreator = 'room_creator';
   static const roomInventory = 'room_inventory';
   static const roomManager = 'room_manager';
+  static const roomPoolManager = 'room_pool_manager';
+  static const networkAdmin = 'network_admin';
   static const sessionInventory = 'session_inventory';
   static const agentCreator = 'agent_creator';
   static const agentInventory = 'agent_inventory';
@@ -203,6 +205,8 @@ abstract final class ProjectRoles {
     roomCreator,
     roomInventory,
     roomManager,
+    roomPoolManager,
+    networkAdmin,
     sessionInventory,
     agentCreator,
     agentInventory,
@@ -261,6 +265,8 @@ enum ProjectRole {
   roomCreator(ProjectRoles.roomCreator, 'Room Creator'),
   roomInventory(ProjectRoles.roomInventory, 'Room Inventory'),
   roomManager(ProjectRoles.roomManager, 'Room Manager'),
+  roomPoolManager(ProjectRoles.roomPoolManager, 'Room Pool Manager'),
+  networkAdmin(ProjectRoles.networkAdmin, 'Network Admin'),
   sessionInventory(ProjectRoles.sessionInventory, 'Session Inventory'),
   agentCreator(ProjectRoles.agentCreator, 'Agent Creator'),
   agentInventory(ProjectRoles.agentInventory, 'Agent Inventory'),
@@ -321,6 +327,8 @@ enum ProjectRole {
     roomCreator,
     roomInventory,
     roomManager,
+    roomPoolManager,
+    networkAdmin,
     sessionInventory,
     agentCreator,
     agentInventory,
