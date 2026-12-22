@@ -4,6 +4,9 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:meshagent/meshagent.dart';
 import 'src/toolkit_stream.dart';
+import 'file_permissions.dart' show validateFilePath;
+
+part 'artifacts.dart';
 
 String? _jsonString(Object? value) => value is String ? value : null;
 
@@ -945,12 +948,14 @@ class RouteBackendTarget {
   final String name;
   final String? roomName;
 
-  RouteBackendTarget({required this.name, this.roomName});
+  final String? artifactId;
+
+  RouteBackendTarget({required this.name, this.roomName, this.artifactId});
 
   factory RouteBackendTarget.fromJson(Map<String, dynamic> json) =>
-      RouteBackendTarget(name: json['name'] as String, roomName: json['room_name'] as String?);
+      RouteBackendTarget(name: json['name'] as String, roomName: json['room_name'] as String?, artifactId: json['artifact_id'] as String?);
 
-  Map<String, dynamic> toJson() => {'name': name, 'room_name': ?roomName};
+  Map<String, dynamic> toJson() => {'name': name, 'room_name': ?roomName, 'artifact_id': ?artifactId};
 }
 
 class RouteBackend {
@@ -1933,7 +1938,8 @@ class Meshagent {
   RoomRestClient room({String? name, String? projectId, String? participantToken, AccessTokenProvider? participantTokenProvider}) =>
       RoomRestClient._(this, name, projectId, participantToken, participantTokenProvider);
 
-  ManagedAgentRestClient agent({String? name, String? projectId}) => ManagedAgentRestClient._(this, name, projectId);
+  ManagedAgentRestClient agent({String? name, String? projectId, String? roomName}) =>
+      ManagedAgentRestClient._(this, name, projectId, roomName);
 
   MailboxClient mailbox({required String address, required String projectId}) =>
       MailboxClient(this, projectId: projectId, address: address);
@@ -2584,11 +2590,19 @@ class Meshagent {
   Future<List<Route>> listAgentRoutes({
     required String projectId,
     required String agentName,
+    String? roomName,
     int count = 100,
     int offset = 0,
     String? filter,
   }) async {
-    final page = await listAgentRoutesPage(projectId: projectId, agentName: agentName, count: count, offset: offset, filter: filter);
+    final page = await listAgentRoutesPage(
+      projectId: projectId,
+      agentName: agentName,
+      roomName: roomName,
+      count: count,
+      offset: offset,
+      filter: filter,
+    );
     return page.routes;
   }
 
@@ -7034,6 +7048,7 @@ class ManagedAgent {
   final String id;
   final Map<String, dynamic> configuration;
   final String? roomId;
+  @Deprecated('Pass name and roomName to Meshagent.agent instead.')
   String get filesName => roomId == null ? name : '~$id';
 
   static ManagedAgent fromJson(Map<String, dynamic> json) {
@@ -7850,6 +7865,11 @@ class RoomRestClient {
     return (project, roomName);
   }
 
+  ManagedAgentRestClient agent(String agentName) {
+    final (project, roomName) = _named();
+    return _api.agent(projectId: project, name: agentName, roomName: roomName);
+  }
+
   late final TargetFilesClient files = _files();
 
   TargetFilesClient _files() {
@@ -8188,7 +8208,9 @@ class RoomQueueRestClient {
 }
 
 class ManagedAgentRestClient {
-  ManagedAgentRestClient._(this._api, this.name, this.projectId) {
+  final String? roomName;
+  ManagedAgentRestClient._(this._api, this.name, this.projectId, this.roomName) {
+    if (roomName != null && (roomName!.isEmpty || name == null)) throw ArgumentError('A room agent requires a project and room name');
     if ((name == null) != (projectId == null) || name == '' || projectId == '') {
       throw ArgumentError('Provide both a project ID and an agent name, or omit both');
     }
@@ -8205,42 +8227,74 @@ class ManagedAgentRestClient {
     return (project, agentName);
   }
 
+  ArtifactsClient get artifacts => _artifacts(null);
+  ManagedAgentThreadClient thread(String id) => ManagedAgentThreadClient._(_artifacts(artifactThreadId(id)));
+
+  /// Chat clients can also select temporary threads that have no artifact area.
+  ArtifactsClient? artifactsForThread(String? path) {
+    if (path == null || projectId == null) return null;
+    try {
+      return thread(path).artifacts;
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  ArtifactsClient _artifacts(String? threadId) {
+    final (project, agentName) = _named();
+    return ArtifactsClient._(_api, project, agentName, roomName, threadId);
+  }
+
   late final TargetFilesClient files = projectId == null
       ? _api._siteFiles(FilesTargetKind.agent)
-      : _api._files.forAgent(projectId: projectId!, agentName: name!);
+      : _api._files.forAgent(projectId: projectId!, agentName: name!, roomName: roomName);
 
   Future<ManagedAgent> get() {
     final (project, agentName) = _named();
-    return _api.getAgent(projectId: project, name: agentName);
+    return _api.getAgent(projectId: project, roomName: roomName, name: agentName);
   }
 
   Future<void> update({required Map<String, dynamic> configuration}) async {
     final (project, _) = _named();
-    await _api.updateAgent(projectId: project, agentId: (await get()).id, configuration: configuration);
+    await _api.updateAgent(projectId: project, roomName: roomName, agentId: (await get()).id, configuration: configuration);
   }
 
   Future<void> delete() async {
     final (project, _) = _named();
-    await _api.deleteAgent(projectId: project, agentId: (await get()).id);
+    await _api.deleteAgent(projectId: project, roomName: roomName, agentId: (await get()).id);
   }
 
   Future<AgentConnectionInfo> connect({String? email}) {
     final (project, agentName) = _named();
-    return _api.connectAgent(projectId: project, agentName: agentName, email: email);
+    return _api.connectAgent(projectId: project, roomName: roomName, agentName: agentName, email: email);
   }
 
   Future<List<Route>> listRoutes({int count = 100, int offset = 0, String? filter}) {
     final (project, resourceName) = _named();
-    return _api.listAgentRoutes(projectId: project, agentName: resourceName, count: count, offset: offset, filter: filter);
+    return _api.listAgentRoutes(
+      projectId: project,
+      roomName: roomName,
+      agentName: resourceName,
+      count: count,
+      offset: offset,
+      filter: filter,
+    );
   }
 
   Future<RoutesPage> listRoutesPage({int count = 100, int offset = 0, String? filter}) {
     final (project, resourceName) = _named();
-    return _api.listAgentRoutesPage(projectId: project, agentName: resourceName, count: count, offset: offset, filter: filter);
+    return _api.listAgentRoutesPage(
+      projectId: project,
+      roomName: roomName,
+      agentName: resourceName,
+      count: count,
+      offset: offset,
+      filter: filter,
+    );
   }
 
   Future<List<RoomSession>> listSessions({int limit = 25}) {
     final (project, agentName) = _named();
-    return _api.listRecentSingleAgentSessions(project, agentName, limit: limit);
+    return _api.listRecentSingleAgentSessions(project, agentName, roomName: roomName, limit: limit);
   }
 }

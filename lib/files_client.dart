@@ -22,15 +22,49 @@ String _path(String value) => validateFilePath(value);
 enum FilesTargetKind { room, agent }
 
 class FilesTarget {
-  FilesTarget({required String projectId, required this.kind, required String name})
+  FilesTarget({required String projectId, required this.kind, required String name, this.roomName, this.threadId, this.artifactId})
     : projectId = _component(projectId),
-      name = _component(name);
+      name = _component(name) {
+    if (roomName != null) _component(roomName!);
+    if ((threadId == null) != (artifactId == null) ||
+        ((roomName != null || threadId != null) && (kind != FilesTargetKind.agent || name.startsWith('~')))) {
+      throw ArgumentError('Artifacts require a named agent and both thread and artifact IDs');
+    }
+    if (threadId != null) {
+      _component(threadId!);
+      _component(artifactId!);
+    }
+  }
 
+  final String? roomName;
+  final String? threadId;
+  final String? artifactId;
   final String projectId;
   final FilesTargetKind kind;
   final String name;
 
-  Map<String, dynamic> toJson() => {'project_id': projectId, 'kind': kind.name, 'name': name};
+  Map<String, dynamic> toJson() => {
+    'project_id': projectId,
+    'kind': kind.name,
+    'name': name,
+    'room_name': ?roomName,
+    'thread_id': ?threadId,
+    'artifact_id': ?artifactId,
+  };
+
+  List<String> get segments {
+    if (roomName == null && artifactId == null) return [projectId, kind == FilesTargetKind.room ? 'rooms' : 'agents', name];
+    return [
+      'v1',
+      'projects',
+      projectId,
+      if (roomName != null) ...['rooms', roomName!],
+      'agents',
+      name,
+      if (threadId != null) ...['threads', threadId!, 'artifacts', artifactId!],
+      'files',
+    ];
+  }
 }
 
 class FileLocation {
@@ -140,8 +174,8 @@ class FilesClient {
 
   TargetFilesClient forRoom({required String projectId, required String roomName}) =>
       forTarget(FilesTarget(projectId: projectId, kind: FilesTargetKind.room, name: roomName));
-  TargetFilesClient forAgent({required String projectId, required String agentName}) =>
-      forTarget(FilesTarget(projectId: projectId, kind: FilesTargetKind.agent, name: agentName));
+  TargetFilesClient forAgent({required String projectId, required String agentName, String? roomName}) =>
+      forTarget(FilesTarget(projectId: projectId, kind: FilesTargetKind.agent, name: agentName, roomName: roomName));
   TargetFilesClient forTarget(FilesTarget target) => TargetFilesClient._(this, target);
   TargetFilesClient forSite(FilesTargetKind kind) => TargetFilesClient._(this, null, siteKind: kind);
 
@@ -163,9 +197,8 @@ class FilesClient {
   Future<Uri> _url(FilesTarget target, String path, [Map<String, String>? query]) async {
     _path(path);
     final base = await _endpoint();
-    final namespace = target.kind == FilesTargetKind.room ? 'rooms' : 'agents';
     return base.replace(
-      pathSegments: [...base.pathSegments.where((part) => part.isNotEmpty), target.projectId, namespace, target.name, ...path.split('/')],
+      pathSegments: [...base.pathSegments.where((part) => part.isNotEmpty), ...target.segments, ...path.split('/')],
       queryParameters: query,
     );
   }

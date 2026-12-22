@@ -1,3 +1,6 @@
+## [Unreleased]
+- Added typed artifact metadata, attachment references, previews and file access for project and room agents.
+
 ## [0.62.0]
 - Added `roomPoolManager` and `networkAdmin` project roles to the Dart SDK constants, enum, role lists, labels, and relation parsing.
 - Added an `onSubmitted` callback to multi-select autocomplete and subject-selection widgets, allowing consumers to submit after keyboard selection or typed-value validation.
