@@ -61,7 +61,19 @@ void main() {
           if (request.url.host == 'files.test') return http.Response('page', 200);
           if (request.method == 'DELETE') return http.Response('', 204);
           if (path.endsWith('/preview')) {
-            return http.Response('{"url":"https://files.test/v1/previews/ref/start.html","expires_at":"2026-12-22T12:00:00Z"}', 200);
+            return http.Response('{"url":"https://studio.test/artifacts/$id"}', 200);
+          }
+          if (path.endsWith('/frame')) {
+            return http.Response(
+              jsonEncode({
+                'url': 'https://studio.test/artifacts/$id',
+                'title': 'Doc',
+                'action': 'https://$id.frame.test/.meshagent/auth',
+                'ticket': 'a' * 64,
+                'expires_at': '2026-12-22T12:00:00Z',
+              }),
+              200,
+            );
           }
           if (path.endsWith('/artifacts') && request.method == 'GET') {
             return http.Response.bytes(
@@ -96,7 +108,11 @@ void main() {
       expect(existing.metadata['count'], 3);
       expect(existing.annotations['label'], 'Draft');
       await artifacts.update(id, title: 'New', metadata: {'count': 4}, annotations: {});
-      expect((await artifacts.preview(id)).url.host, 'files.test');
+      expect((await artifacts.preview(id)).url.host, 'studio.test');
+      final frame = await artifacts.frame(id);
+      expect(frame.action.host, '$id.frame.test');
+      expect(frame.url.toString(), isNot(contains(frame.ticket)));
+      expect((await api.artifactFrame(id)).url, frame.url);
       expect(utf8.decode(await artifacts.files(id).download('start.html')), 'page');
       await agent.files.download('normal.txt');
       await artifacts.delete(id);
@@ -108,6 +124,8 @@ void main() {
         'GET $base/$id',
         'PATCH $base/$id',
         'POST $base/$id/preview',
+        'POST $base/$id/frame',
+        'POST /accounts/artifacts/$id/frame',
         'GET /v1/projects/$root/threads/$thread/artifacts/$id/files/start.html',
         room ? 'GET /v1/projects/$root/files/normal.txt' : 'GET /p/agents/artist/normal.txt',
         'DELETE $base/$id',

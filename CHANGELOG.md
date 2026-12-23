@@ -1,4 +1,5 @@
 ## [Unreleased]
+- Added stable, access-controlled Studio links and a frame API for embedding artifacts without credentials in URLs.
 - Added typed artifact metadata, attachment references, previews and file access for project and room agents.
 
 ## [0.62.0]
@@ -151,6 +152,7 @@
 - Stability
 
 ## [Unreleased]
+- Added stable, access-controlled Studio links and a frame API for embedding artifacts without credentials in URLs.
 - Added room-authorization token providers for reconnects and preserved issuer HTTP status diagnostics.
 - Files uploads now accept an optional `ifMatch` ETag for conditional replacement; use `stat()` to read the current ETag.
 - Added `RoomClient.withAnonymous` with persistent anonymous sessions and fresh credentials on reconnect. Existing WebSocket clients now accept token providers.

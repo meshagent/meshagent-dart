@@ -69,11 +69,13 @@ class ThreadArtifact {
     required this.createdAt,
     required this.updatedAt,
     this.roomId,
+    this.url,
     this.metadata = const {},
     this.annotations = const {},
   });
   final String id, projectId, agentId, threadId, name, title, description, entrypoint;
   final String? roomId;
+  final Uri? url;
   final DateTime createdAt, updatedAt;
   final Map<String, Object?> metadata;
   final Map<String, String> annotations;
@@ -83,6 +85,7 @@ class ThreadArtifact {
     agentId: json['agent_id'],
     threadId: json['thread_id'],
     roomId: json['room_id'],
+    url: json['url'] == null ? null : Uri.parse(json['url']),
     name: json['name'],
     title: json['title'],
     description: json['description'],
@@ -104,9 +107,68 @@ class ArtifactsPage {
 }
 
 class ArtifactPreview {
-  const ArtifactPreview({required this.url, required this.expiresAt});
+  const ArtifactPreview({required this.url, this.expiresAt});
   final Uri url;
+  final DateTime? expiresAt;
+}
+
+Uri _viewerUri(String value) {
+  final url = Uri.parse(value);
+  final local = url.host == 'localhost' || url.host.endsWith('.localhost') || url.host == '127.0.0.1';
+  if (url.host.isEmpty || url.userInfo.isNotEmpty || (url.scheme != 'https' && !(url.scheme == 'http' && local))) {
+    throw const FormatException('Invalid artifact viewer URL');
+  }
+  return url;
+}
+
+/// Only [url] is a link. Submit [ticket] once as a form POST to [action].
+class ArtifactFrame {
+  ArtifactFrame._(this.url, this.action, this.ticket, this.title, this.expiresAt);
+
+  final Uri url, action;
+  final String ticket, title;
   final DateTime expiresAt;
+
+  factory ArtifactFrame.fromJson(String artifactId, Map<String, dynamic> data) {
+    final action = _viewerUri(data['action']);
+    final url = _viewerUri(data['url']);
+    if (!action.host.startsWith('${_artifactId(artifactId)}.frame.') ||
+        action.origin == url.origin ||
+        action.path != '/.meshagent/auth' ||
+        action.hasQuery ||
+        action.hasFragment ||
+        url.path != '/artifacts/$artifactId') {
+      throw const FormatException('Invalid artifact frame origin');
+    }
+    final String ticket = data['ticket'];
+    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(ticket)) throw const FormatException('Invalid artifact ticket');
+    return ArtifactFrame._(url, action, ticket, data['title'], DateTime.parse(data['expires_at']));
+  }
+}
+
+/// Resolve an authenticated Studio link without putting the thread name in it.
+extension ArtifactViewerClient on Meshagent {
+  Future<ArtifactFrame> artifactFrame(String id, {String? path}) async {
+    final data = await _artifactRequest(this, 'POST', Uri.parse('$baseUrl/accounts/artifacts/${_artifactId(id)}/frame'), {
+      if (path != null) 'path': _artifactPath(path),
+    });
+    return ArtifactFrame.fromJson(id, data);
+  }
+}
+
+Future<Map<String, dynamic>> _artifactRequest(Meshagent api, String method, Uri url, Map<String, dynamic>? body) async {
+  final request = http.Request(method, url)..followRedirects = false;
+  if (body != null) {
+    request.headers['Content-Type'] = 'application/json';
+    request.body = jsonEncode(body);
+  }
+  final response = await http.Response.fromStream(await api.httpClient.send(request));
+  if (response.statusCode == 404) throw NotFoundException('Thread or artifact unavailable');
+  if (response.statusCode < 200 || response.statusCode >= 300) {
+    throw MeshagentException.fromResponse('Artifact request failed.', response);
+  }
+  if (response.statusCode == 204) return const {};
+  return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
 }
 
 class ManagedAgentThreadClient {
@@ -135,18 +197,7 @@ class ArtifactsClient {
   }) async {
     if (method != 'GET' || id != null) _thread();
     final url = Uri.parse(id == null ? _base : '$_base/${_artifactId(id)}$suffix').replace(queryParameters: query);
-    final request = http.Request(method, url)..followRedirects = false;
-    if (body != null) {
-      request.headers['Content-Type'] = 'application/json';
-      request.body = jsonEncode(body);
-    }
-    final response = await http.Response.fromStream(await _api.httpClient.send(request));
-    if (response.statusCode == 404) throw NotFoundException('Thread or artifact unavailable');
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw MeshagentException.fromResponse('Artifact request failed.', response);
-    }
-    if (response.statusCode == 204) return const {};
-    return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    return _artifactRequest(_api, method, url, body);
   }
 
   Future<ArtifactsPage> listPage({int count = 100, int offset = 0}) async {
@@ -217,11 +268,12 @@ class ArtifactsClient {
 
   Future<ArtifactPreview> preview(String id, {String? path}) async {
     final data = await _request('POST', id: id, suffix: '/preview', body: {if (path != null) 'path': _artifactPath(path)});
-    final url = Uri.parse(data['url']);
-    if (!{'http', 'https'}.contains(url.scheme) || url.host.isEmpty || url.userInfo.isNotEmpty) {
-      throw const FormatException('Invalid artifact preview URL');
-    }
-    return ArtifactPreview(url: url, expiresAt: DateTime.parse(data['expires_at']));
+    return ArtifactPreview(url: _viewerUri(data['url']), expiresAt: data['expires_at'] == null ? null : DateTime.parse(data['expires_at']));
+  }
+
+  Future<ArtifactFrame> frame(String id, {String? path}) async {
+    final data = await _request('POST', id: id, suffix: '/frame', body: {if (path != null) 'path': _artifactPath(path)});
+    return ArtifactFrame.fromJson(id, data);
   }
 
   FilesTarget target(String id) => FilesTarget(
