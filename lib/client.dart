@@ -3293,7 +3293,6 @@ class Meshagent {
       'openai': 'openai',
       'anthropic': 'anthropic',
       'otel': 'otel',
-      'admission': 'admission',
       'room': 'room',
       'room_roles': 'room-roles',
       'login_branding': 'login-branding',
