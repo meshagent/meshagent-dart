@@ -6,6 +6,35 @@ import 'package:meshagent/meshagent.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('only reads and patches private fields on the owner profile', () async {
+    final requests = <http.Request>[];
+    final api = Meshagent(
+      baseUrl: 'http://example.test',
+      token: 'test-token',
+      client: MockClient((request) async {
+        requests.add(request);
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'private_metadata': {'theme': 'dark'},
+          }),
+          200,
+        );
+      }),
+    );
+    final profile = await api.getUserProfile('me', includePrivateMetadata: true);
+    expect(profile['private_metadata'], {'theme': 'dark'});
+    expect(requests.single.url.queryParameters, {'include_private_metadata': 'true'});
+    await api.updateUserProfile('me', null, null, privateMetadata: {'theme': null});
+    expect(requests.last.url.path, '/accounts/profiles/me');
+    expect(jsonDecode(requests.last.body), {
+      'private_metadata': {'theme': null},
+    });
+    await expectLater(api.getUserProfile('me', projectId: 'p', includePrivateMetadata: true), throwsArgumentError);
+    await expectLater(api.updateUserProfile('me', null, null, projectId: 'p', privateMetadata: {}), throwsArgumentError);
+    expect(requests, hasLength(2));
+  });
+
   test('updateUserProfile preserves omitted fields and accepts editor context', () async {
     final requests = <http.Request>[];
     final client = MockClient((request) async {

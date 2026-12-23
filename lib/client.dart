@@ -4223,13 +4223,23 @@ class Meshagent {
   /// Corresponds to: GET /accounts/profiles/:user_id
   /// Returns user profile JSON, e.g. { "id", "first_name", "last_name", "email" } on success
   /// or throws an error if not found.
-  Future<Map<String, dynamic>> getUserProfile(String userId, {String? projectId, UserProfileView view = UserProfileView.merged}) async {
+  Future<Map<String, dynamic>> getUserProfile(
+    String userId, {
+    String? projectId,
+    UserProfileView view = UserProfileView.merged,
+    bool includePrivateMetadata = false,
+  }) async {
+    if (projectId != null && includePrivateMetadata) {
+      throw ArgumentError('Private metadata is only available on your own global profile');
+    }
     if (projectId == null && view == UserProfileView.project) {
       throw ArgumentError('projectId is required for the project view');
     }
     final encodedUserId = Uri.encodeComponent(userId);
     final uri = projectId == null
-        ? Uri.parse('$baseUrl/accounts/profiles/$encodedUserId')
+        ? Uri.parse(
+            '$baseUrl/accounts/profiles/$encodedUserId',
+          ).replace(queryParameters: includePrivateMetadata ? {'include_private_metadata': 'true'} : null)
         : Uri.parse(
             '$baseUrl/accounts/projects/${Uri.encodeComponent(projectId)}/users/$encodedUserId/profile',
           ).replace(queryParameters: {'view': view.name});
@@ -4247,6 +4257,7 @@ class Meshagent {
 
   /// Corresponds to: PUT /accounts/profiles/:user_id
   /// Omitted fields are preserved. Metadata and annotations replace their maps.
+  /// Private metadata updates individual top-level keys. A null value removes a key.
   /// Project edits require user_profile_editor, including for your own profile.
   /// Returns JSON like { "ok": true } on success.
   Future<Map<String, dynamic>> updateUserProfile(
@@ -4254,11 +4265,15 @@ class Meshagent {
     String? firstName,
     String? lastName, {
     Map<String, dynamic>? metadata,
+    Map<String, dynamic>? privateMetadata,
     Map<String, String>? annotations,
     String? projectId,
     List<UserProfileField>? inherit,
   }) async {
     final encodedUserId = Uri.encodeComponent(userId);
+    if (projectId != null && privateMetadata != null) {
+      throw ArgumentError('Private metadata is only available on your own global profile');
+    }
     if (projectId == null && inherit != null) {
       throw ArgumentError('projectId is required to inherit profile fields');
     }
@@ -4271,6 +4286,7 @@ class Meshagent {
       'first_name': ?firstName,
       'last_name': ?lastName,
       'metadata': ?metadata,
+      'private_metadata': ?privateMetadata,
       'annotations': ?annotations,
       if (inherit != null) 'inherit': inherit.map((field) => field.wireName).toList(),
     };
