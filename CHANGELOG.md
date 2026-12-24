@@ -1,6 +1,10 @@
-## [Unreleased]
-- Added stable, access-controlled Studio links and a frame API for embedding artifacts without credentials in URLs.
-- Added typed artifact metadata, attachment references, previews and file access for project and room agents.
+## [0.63.0]
+- Added typed thread artifacts, attachment references, previews and file access for project and room agents.
+- Added stable Studio links and a frame API that keeps credentials out of URLs.
+- Added managed-agent artifact and skills toolkit options and read-only views of streaming chat messages.
+- Added room-scoped file clients for managed agents. The legacy `~` selector remains available as a deprecated alias.
+- Added support for reading and updating private metadata on your own profile.
+- Removed the deprecated `admission` project setting for external room admission controllers.
 
 ## [0.62.0]
 - Added `roomPoolManager` and `networkAdmin` project roles to the Dart SDK constants, enum, role lists, labels, and relation parsing.
