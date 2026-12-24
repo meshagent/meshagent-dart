@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:uuid/uuid.dart' show Uuid;
 import 'package:meshagent/meshagent.dart';
 import 'src/toolkit_stream.dart';
 import 'file_permissions.dart' show validateFilePath;
@@ -7885,6 +7886,11 @@ class RoomRestClient {
     return _api.agent(projectId: project, name: agentName, roomName: roomName);
   }
 
+  ArtifactsClient get artifacts {
+    final (project, roomName) = _named();
+    return ArtifactsClient._(_api, project, null, roomName);
+  }
+
   late final TargetFilesClient files = _files();
 
   TargetFilesClient _files() {
@@ -8242,22 +8248,9 @@ class ManagedAgentRestClient {
     return (project, agentName);
   }
 
-  ArtifactsClient get artifacts => _artifacts(null);
-  ManagedAgentThreadClient thread(String id) => ManagedAgentThreadClient._(_artifacts(artifactThreadId(id)));
-
-  /// Chat clients can also select temporary threads that have no artifact area.
-  ArtifactsClient? artifactsForThread(String? path) {
-    if (path == null || projectId == null) return null;
-    try {
-      return thread(path).artifacts;
-    } on ArgumentError {
-      return null;
-    }
-  }
-
-  ArtifactsClient _artifacts(String? threadId) {
+  ArtifactsClient get artifacts {
     final (project, agentName) = _named();
-    return ArtifactsClient._(_api, project, agentName, roomName, threadId);
+    return ArtifactsClient._(_api, project, agentName, roomName);
   }
 
   late final TargetFilesClient files = projectId == null

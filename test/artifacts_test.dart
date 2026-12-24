@@ -4,13 +4,15 @@ import 'package:http/testing.dart';
 import 'package:meshagent/meshagent.dart';
 import 'package:test/test.dart';
 
-const thread = '15d2fcb4-c0ad-49fb-aede-98e5193032ad';
+const revision = '15d2fcb4-c0ad-49fb-aede-98e5193032ad';
 const id = '0ac44531-acff-4230-9334-d2cd7a8ad64b';
 const item = {
   'id': id,
-  'project_id': 'p',
-  'agent_id': 'a',
-  'thread_id': thread,
+  'owner': {'project_id': 'p', 'agent_id': 'a'},
+  'state': 'ready',
+  'audience': 'participant',
+  'actions': ['read', 'write', 'delete'],
+  'etag': '"v1"',
   'name': 'doc',
   'title': 'Résumé',
   'metadata': {'type': 'HTML', 'count': 3},
@@ -22,7 +24,7 @@ const item = {
 };
 
 void main() {
-  test('live attachment references are canonical and thread relative', () {
+  test('live attachment references are canonical and independent of thread selection', () {
     expect(ArtifactReference.tryParse('artifact://$id')!.path, isNull);
     const path = "media/1 + a'!.svg";
     final ref = ArtifactReference(id, path: path).toString();
@@ -38,103 +40,120 @@ void main() {
     ]) {
       expect(ArtifactReference.tryParse(invalid), isNull, reason: invalid);
     }
-    expect(() => artifactThreadId('tmp://$thread'), throwsArgumentError);
   });
-  for (final room in [false, true]) {
-    test('artifact operations and scoped files (room = $room)', () async {
-      final root = 'p/${room ? 'rooms/writers/' : ''}agents/artist';
-      final base = '/accounts/projects/$root/threads/$thread/artifacts';
-      final calls = <String>[];
+  for (final scope in ['p', 'p/rooms/writers', 'p/agents/artist', 'p/rooms/writers/agents/artist']) {
+    test('versioned artifact access at $scope', () async {
+      final base = '/v1/projects/$scope/artifacts';
+      final files = '$base/$id/branches/main/files/start.html';
+      final head = {
+        'name': 'main',
+        'head': {'revision': revision, 'version': id},
+      };
+      final methods = <String>[];
       final api = Meshagent(
         baseUrl: 'https://api.test',
         token: 'token',
-        client: MockClient((request) async {
-          final path = request.url.path;
-          if (request.method == 'PATCH') {
-            final body = jsonDecode(request.body) as Map;
-            expect(body['metadata'], {'count': 4});
-            expect(body['annotations'], isEmpty);
+        client: MockClient((req) async {
+          expect(req.url.host, 'api.test');
+          expect(req.headers['Authorization'], 'Bearer token');
+          final path = req.url.path;
+          expect(path, anyOf(startsWith(base), '/accounts/artifacts/$id/frame'));
+          if (req.method != 'GET') expect(req.headers['Idempotency-Key'], isNotEmpty);
+          methods.add('${req.method} $path');
+          http.Response json(Object data) =>
+              http.Response.bytes(utf8.encode(jsonEncode(data)), 200, headers: {'Content-Type': 'application/json'});
+          if (path == base && req.method == 'GET') {
+            return json({
+              'items': [item],
+              'actions': ['write', 'read', 'delete'],
+            });
           }
-          if (path == '/config') return http.Response('{"domains":{"files":"files.test"}}', 200);
-          calls.add('${request.method} $path');
-          expect(request.headers['Authorization'], 'Bearer token');
-          if (request.url.host == 'files.test') return http.Response('page', 200);
-          if (request.method == 'DELETE') return http.Response('', 204);
-          if (path.endsWith('/preview')) {
-            return http.Response('{"url":"https://studio.test/artifacts/$id"}', 200);
+          if (path == '$base/$id' && req.method != 'GET') {
+            expect(req.headers['If-Match'], '"v1"');
+            if (req.method == 'DELETE') return http.Response('', 204);
+            expect(jsonDecode(req.body)['metadata'], {'count': 4});
           }
-          if (path.endsWith('/frame')) {
-            return http.Response(
-              jsonEncode({
-                'url': 'https://studio.test/artifacts/$id',
-                'title': 'Doc',
-                'action': 'https://$id.frame.test/.meshagent/auth',
-                'ticket': 'a' * 64,
-                'expires_at': '2026-12-22T12:00:00Z',
-              }),
-              200,
-            );
+          if (path == '$base/$id/branches/main') return json(head);
+          if (path == '$base/$id/branches/main/commits') {
+            final body = jsonDecode(req.body);
+            expect(body['base'], head['head']);
+            expect(body['changes'], [
+              {'op': 'restore', 'revision': revision},
+            ]);
+            return json(head);
           }
-          if (path.endsWith('/artifacts') && request.method == 'GET') {
-            return http.Response.bytes(
-              utf8.encode(
-                jsonEncode({
-                  'artifacts': [item],
-                  'total': 1,
-                  'can_write': true,
-                  'can_delete': false,
-                }),
-              ),
-              200,
-            );
+          if (path == '$base/$id/branches') {
+            return json({
+              'items': [head],
+            });
           }
-          return http.Response.bytes(utf8.encode(jsonEncode(item)), 200);
+          if (path == '$base/$id/publication') {
+            if (req.method == 'PUT') expect(req.headers['if-match'], '"p1"');
+            return http.Response('{"publication":null}', 200, headers: {'ETag': '"p1"'});
+          }
+          if (path.endsWith('/preview')) return json({'url': 'https://studio.test/artifacts/$id'});
+          if (path.endsWith('/frames') || path.endsWith('/frame')) {
+            return json({
+              'url': 'https://studio.test/artifacts/$id',
+              'revision': revision,
+              'action': 'https://$id.frame.test/.meshagent/auth',
+              'ticket': 'a' * 64,
+              'title': 'Résumé',
+              'expires_at': '2026-12-01T00:00:00Z',
+            });
+          }
+          if (path == files || path == '$base/$id/revisions/$revision/files/start.html') {
+            if (req.method == 'PUT') {
+              expect(req.headers['X-MeshAgent-If-Head'], id);
+              expect(req.headers['If-Match'], '"file"');
+              return http.Response('', 204);
+            }
+            return http.Response('page', 200);
+          }
+          return json(item);
         }),
       );
       addTearDown(api.close);
-      final agent = room ? api.room(projectId: 'p', name: 'writers').agent('artist') : api.agent(projectId: 'p', name: 'artist');
-      expect((await agent.artifacts.list()).single.title, 'Résumé');
-      await expectLater(agent.artifacts.deleteAll(), throwsStateError);
-      expect(agent.artifactsForThread('tmp://$thread'), isNull);
-      expect(agent.artifactsForThread(null), isNull);
-      expect(agent.artifactsForThread('dataset://threads/user@example.org/$thread')?.threadId, thread);
-      final artifacts = agent.thread('stream://threads/$thread').artifacts;
+      final room = api.room(projectId: 'p', name: 'writers');
+      final artifacts = switch (scope) {
+        'p' => api.artifacts(projectId: 'p'),
+        'p/rooms/writers' => room.artifacts,
+        'p/agents/artist' => api.agent(projectId: 'p', name: 'artist').artifacts,
+        _ => room.agent('artist').artifacts,
+      };
       expect((await artifacts.create(name: 'doc')).reference().toString(), 'artifact://$id');
       final page = await artifacts.listPage();
-      expect(page.total, 1);
-      expect(page.canWrite, isTrue);
-      expect(page.canDelete, isFalse);
-      final existing = await artifacts.get(id);
-      expect(existing.metadata['count'], 3);
-      expect(existing.annotations['label'], 'Draft');
-      await artifacts.update(id, title: 'New', metadata: {'count': 4}, annotations: {});
+      expect(page.canWrite && page.canDelete, isTrue);
+      final a = page.artifacts.single;
+      expect(a.title, 'Résumé');
+      expect(a.metadata['count'], 3);
+      expect(a.annotations['label'], 'Draft');
+      await artifacts.update(id, metadata: {'count': 4}, etag: a.etag);
       expect((await artifacts.preview(id)).url.host, 'studio.test');
-      final frame = await artifacts.frame(id);
-      expect(frame.action.host, '$id.frame.test');
-      expect(frame.url.toString(), isNot(contains(frame.ticket)));
-      expect((await api.artifactFrame(id)).url, frame.url);
+      expect((await artifacts.frame(id)).revision, revision);
+      expect((await api.artifactFrame(id, revision: revision)).action.host, '$id.frame.test');
       expect(utf8.decode(await artifacts.files(id).download('start.html')), 'page');
-      await agent.files.download('normal.txt');
-      await artifacts.delete(id);
-      await artifacts.deleteAll();
-      expect(calls, [
-        'GET /accounts/projects/$root/artifacts',
-        'POST $base',
-        'GET $base',
-        'GET $base/$id',
-        'PATCH $base/$id',
-        'POST $base/$id/preview',
-        'POST $base/$id/frame',
-        'POST /accounts/artifacts/$id/frame',
-        'GET /v1/projects/$root/threads/$thread/artifacts/$id/files/start.html',
-        room ? 'GET /v1/projects/$root/files/normal.txt' : 'GET /p/agents/artist/normal.txt',
-        'DELETE $base/$id',
-        'DELETE $base',
-      ]);
-      final backend = RouteBackend(
-        agent: RouteBackendTarget(name: 'artist', roomName: room ? 'writers' : null, artifactId: id),
+      await artifacts.files(id).upload('start.html', utf8.encode('Updated'), ifMatch: '"file"');
+      final pinned = artifacts.revisionFiles(id, revision);
+      expect(utf8.decode(await pinned.download('start.html')), 'page');
+      await expectLater(pinned.delete('start.html'), throwsStateError);
+      await expectLater(pinned.presign('start.html'), throwsStateError);
+      await artifacts.restore(id, (await artifacts.branches(id)).single, revision);
+      await artifacts.publish(id, revision, entrypoint: a.entrypoint, etag: (await artifacts.publication(id)).etag);
+      await artifacts.delete(id, etag: a.etag);
+      expect(
+        methods,
+        containsAllInOrder([
+          'POST $base',
+          'GET $base',
+          'PATCH $base/$id',
+          'POST $base/$id/frames',
+          'GET $files',
+          'PUT $files',
+          'GET $base/$id/revisions/$revision/files/start.html',
+          'DELETE $base/$id',
+        ]),
       );
-      expect(RouteBackend.fromJson(backend.toJson()).agent!.artifactId, id);
     });
   }
 }

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:uuid/uuid.dart' show Uuid;
 
 import 'file_permissions.dart';
 export 'file_permissions.dart' show FileAction, FilePathRule, FilesPolicy, FilePermissions;
@@ -19,36 +20,43 @@ String _component(String value) {
 
 String _path(String value) => validateFilePath(value);
 
-enum FilesTargetKind { room, agent }
+enum FilesTargetKind { room, agent, project }
 
 class FilesTarget {
-  FilesTarget({required String projectId, required this.kind, required String name, this.roomName, this.threadId, this.artifactId})
-    : projectId = _component(projectId),
-      name = _component(name) {
+  FilesTarget({
+    required String projectId,
+    required this.kind,
+    required String name,
+    this.roomName,
+    this.branch,
+    this.revision,
+    this.artifactId,
+  }) : projectId = _component(projectId),
+       name = _component(name) {
     if (roomName != null) _component(roomName!);
-    if ((threadId == null) != (artifactId == null) ||
-        ((roomName != null || threadId != null) && (kind != FilesTargetKind.agent || name.startsWith('~')))) {
-      throw ArgumentError('Artifacts require a named agent and both thread and artifact IDs');
+    if (roomName != null && kind != FilesTargetKind.agent) throw ArgumentError('Only agents have a parent room');
+    if ((roomName != null || artifactId != null) && name.startsWith('~')) throw ArgumentError('Expected a canonical owner');
+    if (kind == FilesTargetKind.project && (artifactId == null || name != projectId)) throw ArgumentError('Expected a project artifact');
+    if ((branch == null ? 0 : 1) + (revision == null ? 0 : 1) != (artifactId == null ? 0 : 1)) {
+      throw ArgumentError('Select exactly one branch or revision for an artifact');
     }
-    if (threadId != null) {
-      _component(threadId!);
-      _component(artifactId!);
+    if (branch != null) _component(branch!);
+    for (final id in [artifactId, revision].nonNulls) {
+      if (!RegExp(r'^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$').hasMatch(id)) throw ArgumentError.value(id, 'id', 'Expected a UUID');
     }
   }
 
-  final String? roomName;
-  final String? threadId;
-  final String? artifactId;
-  final String projectId;
+  final String? roomName, artifactId, branch, revision;
+  final String projectId, name;
   final FilesTargetKind kind;
-  final String name;
 
   Map<String, dynamic> toJson() => {
     'project_id': projectId,
     'kind': kind.name,
     'name': name,
     'room_name': ?roomName,
-    'thread_id': ?threadId,
+    'branch': ?branch,
+    'revision': ?revision,
     'artifact_id': ?artifactId,
   };
 
@@ -59,9 +67,10 @@ class FilesTarget {
       'projects',
       projectId,
       if (roomName != null) ...['rooms', roomName!],
-      'agents',
-      name,
-      if (threadId != null) ...['threads', threadId!, 'artifacts', artifactId!],
+      if (kind != FilesTargetKind.project) ...[kind == FilesTargetKind.room ? 'rooms' : 'agents', name],
+      if (artifactId != null) ...['artifacts', artifactId!],
+      if (branch != null) ...['branches', branch!],
+      if (revision != null) ...['revisions', revision!],
       'files',
     ];
   }
@@ -196,7 +205,7 @@ class FilesClient {
 
   Future<Uri> _url(FilesTarget target, String path, [Map<String, String>? query]) async {
     _path(path);
-    final base = await _endpoint();
+    final base = target.artifactId == null ? await _endpoint() : Uri.parse(_client.baseUrl);
     return base.replace(
       pathSegments: [...base.pathSegments.where((part) => part.isNotEmpty), ...target.segments, ...path.split('/')],
       queryParameters: query,
@@ -357,6 +366,17 @@ class TargetFilesClient {
   );
 
   /// Streams on transports that support it; browser transports may buffer uploads.
+  Future<Map<String, String>> _writeHeaders() async {
+    if (_target?.artifactId == null) return const {};
+    if (target.revision != null) throw StateError('Revisions are immutable');
+    final url = Uri.parse(_files._client.baseUrl);
+    final branch = url.replace(
+      pathSegments: [...url.pathSegments.where((part) => part.isNotEmpty), ...target.segments.take(target.segments.length - 1)],
+    );
+    final data = await _files._json(http.Request('GET', branch));
+    return {'Idempotency-Key': const Uuid().v4(), 'X-MeshAgent-If-Head': data['head']['version'] as String};
+  }
+
   Future<void> uploadStream(
     String path,
     Stream<List<int>> data, {
@@ -370,13 +390,16 @@ class TargetFilesClient {
     final request = _FilesUploadRequest('PUT', await _url(path, {'overwrite': '$overwrite'}), data, abortTrigger: abortTrigger)
       ..headers['Content-Type'] = contentType
       ..contentLength = contentLength;
+    request.headers.addAll(await _writeHeaders());
     if (ifMatch != null) request.headers['If-Match'] = ifMatch;
     final response = await _files._send(request);
     await response.stream.drain<void>();
   }
 
   Future<void> delete(String path, {bool recursive = false}) async {
-    final response = await _files._send(http.Request('DELETE', await _url(path, {'recursive': '$recursive'})));
+    final response = await _files._send(
+      http.Request('DELETE', await _url(path, {'recursive': '$recursive'}))..headers.addAll(await _writeHeaders()),
+    );
     await response.stream.drain<void>();
   }
 
@@ -388,6 +411,7 @@ class TargetFilesClient {
 
   Future<void> _action(String path, String action, Map<String, dynamic> body) async {
     final request = http.Request('POST', await _url(path, {'action': action}))
+      ..headers.addAll(await _writeHeaders())
       ..headers['Content-Type'] = 'application/json'
       ..body = jsonEncode(body);
     final response = await _files._send(request);
@@ -396,6 +420,7 @@ class TargetFilesClient {
 
   Future<PresignedFileUrl> presign(String path, {PresignedFileMethod method = PresignedFileMethod.get, int expiresIn = 3600}) async {
     _path(path);
+    if (_target?.artifactId != null) throw StateError('Use a frame or a published link for artifact access');
     if (expiresIn < 1 || expiresIn > 604800) throw ArgumentError.value(expiresIn, 'expiresIn', 'Expected 1–604800 seconds');
     final site = _site;
     final url = Uri.parse(site == null ? '${await _files._endpoint()}/v1/presign' : '$site/files:presign');
