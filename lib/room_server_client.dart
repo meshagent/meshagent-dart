@@ -8176,7 +8176,16 @@ class ExternalServiceSpec {
 }
 
 class PythonToolSpec {
-  const PythonToolSpec({required this.name, required this.source, required this.inputSchema, this.description = '', this.entrypoint});
+  const PythonToolSpec({
+    required this.name,
+    required this.source,
+    required this.inputSchema,
+    this.description = '',
+    this.entrypoint,
+    this.allow,
+  });
+
+  final List<String>? allow;
 
   final String name;
   final String source;
@@ -8187,6 +8196,7 @@ class PythonToolSpec {
   factory PythonToolSpec.fromJson(Map<String, dynamic> json) {
     if (json['type'] != 'python') throw FormatException('Unsupported toolkit tool type');
     return PythonToolSpec(
+      allow: json.containsKey('allow') ? List<String>.from(json['allow'] as List) : null,
       name: json['name'] as String,
       source: json['source'] as String,
       inputSchema: json['input_schema'] as Map<String, dynamic>,
@@ -8197,6 +8207,7 @@ class PythonToolSpec {
 
   Map<String, dynamic> toJson() => {
     'type': 'python',
+    if (allow != null) 'allow': allow,
     'name': name,
     'source': source,
     'input_schema': inputSchema,
@@ -8258,14 +8269,16 @@ class ToolkitConnection {
 }
 
 class ToolkitServiceSpec {
-  const ToolkitServiceSpec({required this.tools, this.runAs, this.connections = const {}, this.environment = const []});
+  const ToolkitServiceSpec({required this.tools, this.allow, this.runAs, this.connections = const {}, this.environment = const []});
 
   final List<PythonToolSpec> tools;
+  final List<String>? allow;
   final ServiceRunAs? runAs;
   final Map<String, ToolkitConnection> connections;
   final List<EnvironmentVariable> environment;
 
   factory ToolkitServiceSpec.fromJson(Map<String, dynamic> json) => ToolkitServiceSpec(
+    allow: json.containsKey('allow') ? List<String>.from(json['allow'] as List) : null,
     tools: (json['tools'] as List).map((entry) => PythonToolSpec.fromJson(entry)).toList(),
     runAs: json['run_as'] == null ? null : ServiceRunAs.fromJson(json['run_as']),
     connections: (json['connections'] as Map<String, dynamic>? ?? {}).map((key, value) => MapEntry(key, ToolkitConnection.fromJson(value))),
@@ -8273,6 +8286,7 @@ class ToolkitServiceSpec {
   );
 
   Map<String, dynamic> toJson() => {
+    if (allow != null) 'allow': allow,
     'tools': tools.map((tool) => tool.toJson()).toList(),
     if (runAs != null) 'run_as': runAs!.toJson(),
     if (connections.isNotEmpty) 'connections': connections.map((key, value) => MapEntry(key, value.toJson())),

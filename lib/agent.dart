@@ -17,6 +17,7 @@ class InvalidToolDataException extends RoomServerException {
 abstract class BaseTool {
   BaseTool({
     required this.name,
+    this.allow,
     this.description,
     this.title,
     required this.inputSchema,
@@ -27,6 +28,7 @@ abstract class BaseTool {
   });
 
   final String name;
+  final List<String>? allow;
   final String? description;
   final String? title;
   final Map<String, dynamic> inputSchema;
@@ -48,6 +50,7 @@ abstract interface class ToolResponseSentListener {
 abstract class FunctionTool extends BaseTool {
   FunctionTool({
     required super.name,
+    super.allow,
     super.description,
     super.title,
     required super.inputSchema,
@@ -66,6 +69,7 @@ abstract class FunctionTool extends BaseTool {
 abstract class ContentTool extends BaseTool {
   ContentTool({
     required super.name,
+    super.allow,
     super.description,
     super.title,
     required super.inputSchema,
@@ -81,6 +85,7 @@ abstract class ContentTool extends BaseTool {
 abstract class Toolkit {
   Toolkit({
     required this.name,
+    this.allow,
     this.title,
     this.description,
     required this.tools,
@@ -89,6 +94,7 @@ abstract class Toolkit {
   });
 
   final String name;
+  final List<String>? allow;
   final String? title;
   final String? description;
   final List<BaseTool> tools;
@@ -108,6 +114,7 @@ abstract class Toolkit {
     final json = <String, dynamic>{};
     for (final tool in tools) {
       json[tool.name] = {
+        if (tool.allow != null) "allow": tool.allow,
         "description": tool.description,
         "title": tool.title,
         "input_spec": _resolveInputSpec(tool)?.toJson(),
@@ -398,7 +405,9 @@ class _RemoteToolkitWrapper {
   }
 
   Future<void> _register({bool public = false}) async {
-    final response = await room.sendRequest("room.register_toolkit", {
+    final hasPolicy = toolkit.allow != null || toolkit.tools.any((tool) => tool.allow != null);
+    final response = await room.sendRequest(hasPolicy ? "room.register_toolkit_with_policy" : "room.register_toolkit", {
+      if (toolkit.allow != null) "allow": toolkit.allow,
       "name": toolkit.name,
       "title": toolkit.title,
       "description": toolkit.description,

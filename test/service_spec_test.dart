@@ -10,8 +10,10 @@ void main() {
     final service = ServiceSpec(
       metadata: ServiceMetadata(name: 'helpers'),
       toolkit: const ToolkitServiceSpec(
+        allow: [],
         tools: [
           PythonToolSpec(
+            allow: ['site_user'],
             name: 'echo',
             source: 'async def echo(args):\n    return args',
             inputSchema: {'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': false},
@@ -21,6 +23,8 @@ void main() {
     );
     final restored = ServiceSpec.fromJson(jsonDecode(jsonEncode(service.toJson())) as Map<String, dynamic>);
     expect(restored.toolkit?.tools.single.name, 'echo');
+    expect(restored.toolkit?.allow, isEmpty);
+    expect(restored.toolkit?.tools.single.allow, ['site_user']);
     expect(restored.toJson(), service.toJson());
 
     final client = Meshagent(

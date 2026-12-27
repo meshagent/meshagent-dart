@@ -134,6 +134,7 @@ class _ResponseSentTool extends FunctionTool implements ToolResponseSentListener
   _ResponseSentTool()
     : super(
         name: "response_sent",
+        allow: const ["site_user"],
         title: "ResponseSent",
         description: "records response delivery",
         inputSchema: const {"type": "object", "additionalProperties": false, "properties": {}},
@@ -293,7 +294,7 @@ class _WaitForDisconnectTool extends ContentTool {
 }
 
 class _TestToolkit extends Toolkit {
-  _TestToolkit({required super.name, required super.tools}) : super(rules: const []);
+  _TestToolkit({required super.name, required super.tools, super.allow}) : super(rules: const []);
 }
 
 void main() {
@@ -304,7 +305,10 @@ void main() {
 
     pair.serverProtocol.start(
       onMessage: (protocol, messageId, type, data) async {
-        if (type == "room.register_toolkit") {
+        if (type == "room.register_toolkit_with_policy") {
+          final header = unpackMessage(data).header;
+          expect(header["allow"], isEmpty);
+          expect(header["tools"]["response_sent"]["allow"], ["site_user"]);
           await protocol.send("__response__", JsonContent(json: {"id": "toolkit-registration"}).pack(), id: messageId);
           return;
         }
@@ -325,7 +329,7 @@ void main() {
 
     final hostedToolkit = await startHostedToolkit(
       room: room,
-      toolkit: _TestToolkit(name: "test", tools: [tool]),
+      toolkit: _TestToolkit(name: "test", tools: [tool], allow: const []),
       public: true,
     );
 
