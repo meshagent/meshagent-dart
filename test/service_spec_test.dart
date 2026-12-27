@@ -13,7 +13,7 @@ void main() {
         allow: [],
         tools: [
           PythonToolSpec(
-            allow: ['site_user'],
+            allow: ['site_guest', 'site_user', 'site_owner'],
             name: 'echo',
             source: 'async def echo(args):\n    return args',
             inputSchema: {'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': false},
@@ -24,7 +24,7 @@ void main() {
     final restored = ServiceSpec.fromJson(jsonDecode(jsonEncode(service.toJson())) as Map<String, dynamic>);
     expect(restored.toolkit?.tools.single.name, 'echo');
     expect(restored.toolkit?.allow, isEmpty);
-    expect(restored.toolkit?.tools.single.allow, ['site_user']);
+    expect(restored.toolkit?.tools.single.allow, ['site_guest', 'site_user', 'site_owner']);
     expect(restored.toJson(), service.toJson());
 
     final client = Meshagent(
